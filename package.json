@@ -1,6 +1,6 @@
 {
   "name": "lawcast-backend",
-  "version": "3.2.11",
+  "version": "3.2.12",
   "description": "",
   "author": "vientorepublic",
   "private": true,
@@ -114,9 +114,11 @@
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,
-    "puppeteer@22.15.0": true,
     "sqlite3@6.0.1": true,
     "unrs-resolver@1.12.2": true,
-    "better-sqlite3@12.11.1": true
+    "better-sqlite3@12.11.1": true,
+    "puppeteer@25.16.0": true,
+    "protobufjs@7.6.6": true,
+    "@scarf/scarf": false
   }
 }
