@@ -1,6 +1,6 @@
 {
   "name": "lawcast-backend",
-  "version": "3.2.12",
+  "version": "3.2.13",
   "description": "",
   "author": "vientorepublic",
   "private": true,
@@ -63,7 +63,7 @@
     "keyv": "^6.1.0",
     "node-cache": "^5.1.2",
     "notion-to-md": "^3.1.9",
-    "pal-crawl": "^2.3.1",
+    "pal-crawl": "^2.3.5",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sharp": "^0.35.5",
@@ -117,7 +117,7 @@
     "sqlite3@6.0.1": true,
     "unrs-resolver@1.12.2": true,
     "better-sqlite3@12.11.1": true,
-    "puppeteer@25.16.0": true,
+    "puppeteer@25.19.0": true,
     "protobufjs@7.6.6": true,
     "@scarf/scarf": false
   }
