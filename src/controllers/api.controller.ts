@@ -142,13 +142,11 @@ export class ApiController {
   @Get('push/subscriptions/notice-status')
   @ApiQuery({ name: 'endpoint', required: false, type: String })
   async getNoticeWebPushStatus(@Query('endpoint') endpoint: string) {
-    return ApiResponseUtils.success({
-      enabled: endpoint
-        ? await this.webPushSubscriptionService.getNoticeNotificationsEnabled(
-            endpoint,
-          )
-        : false,
-    });
+    return ApiResponseUtils.success(
+      endpoint
+        ? await this.webPushSubscriptionService.getNoticeStatus(endpoint)
+        : { enabled: false, requiresResubscription: false },
+    );
   }
 
   @Patch('push/subscriptions/preferences')

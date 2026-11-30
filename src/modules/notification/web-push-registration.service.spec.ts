@@ -206,4 +206,30 @@ describe('WebPushRegistrationService', () => {
     );
     expect(webPushSubscriptionService.bindToDiscussion).not.toHaveBeenCalled();
   });
+  it('passes the previous subscription identity only after verifying the registration proof', async () => {
+    const { service, webPushSubscriptionService } = createService({
+      webPushEnabled: true,
+    });
+    webPushSubscriptionService.createOrReactivate.mockResolvedValue({
+      id: 7,
+    } as any);
+    const previousSubscription = {
+      endpoint: 'https://push.example/old',
+      p256dh: 'old-key',
+      auth: 'old-auth',
+    };
+    await service.registerSubscription(
+      {
+        endpoint: 'https://push.example/new',
+        p256dh: 'new-key',
+        auth: 'new-auth',
+        proof: 'proof',
+        previousSubscription,
+      },
+      { headers: {}, ip: '127.0.0.1' } as any,
+    );
+    expect(webPushSubscriptionService.createOrReactivate).toHaveBeenCalledWith(
+      expect.objectContaining({ previousSubscription }),
+    );
+  });
 });

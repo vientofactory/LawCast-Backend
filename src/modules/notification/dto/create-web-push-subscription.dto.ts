@@ -1,15 +1,18 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsInt,
   IsNotEmpty,
   IsOptional,
+  IsObject,
   IsString,
   IsUrl,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
-export class CreateWebPushSubscriptionDto {
+export class WebPushSubscriptionIdentityDto {
   @IsString({ message: 'Endpoint must be a string' })
   @IsNotEmpty({ message: 'Endpoint is required' })
   @IsUrl(
@@ -36,6 +39,18 @@ export class CreateWebPushSubscriptionDto {
   @MaxLength(256, { message: 'auth is too long' })
   @ApiProperty({ maxLength: 256, minLength: 1 })
   auth: string;
+}
+
+export class CreateWebPushSubscriptionDto extends WebPushSubscriptionIdentityDto {
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => WebPushSubscriptionIdentityDto)
+  @ApiPropertyOptional({
+    type: WebPushSubscriptionIdentityDto,
+    writeOnly: true,
+  })
+  previousSubscription?: WebPushSubscriptionIdentityDto;
 
   @IsString({ message: 'Proof token must be a string' })
   @IsNotEmpty({ message: 'Proof token is required' })
