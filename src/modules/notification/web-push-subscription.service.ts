@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { ConflictException, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThan, Repository } from 'typeorm';
 import { DiscussionWebPushBinding } from './discussion-web-push-binding.entity';
@@ -10,6 +10,7 @@ export interface UpsertWebPushSubscriptionInput {
   auth: string;
   userAgent?: string | null;
   noticeNotificationsEnabled?: boolean;
+  previousSubscription?: { endpoint: string; p256dh: string; auth: string };
 }
 
 export interface WebPushSubscriptionStats {
@@ -37,21 +38,111 @@ export class WebPushSubscriptionService {
     const auth = input.auth.trim();
     const userAgent = input.userAgent?.trim() || null;
 
+    if (input.previousSubscription) {
+      const previous = input.previousSubscription;
+      const repository = this.subscriptionRepository;
+      const replacement = await repository.findOne({ where: { endpoint } });
+      if (replacement) {
+        // A lost HTTP response can replay an already committed replacement.
+        if (
+          !replacement.isActive ||
+          replacement.p256dh !== p256dh ||
+          replacement.auth !== auth ||
+          previous.endpoint.trim() === endpoint
+        ) {
+          throw new ConflictException(
+            '새 웹 푸시 구독을 확인하지 못했습니다. 다시 시도해주세요.',
+          );
+        }
+        if (input.noticeNotificationsEnabled === true) {
+          await repository.update(
+            { id: replacement.id, endpoint, p256dh, auth, isActive: true },
+            { noticeNotificationsEnabled: true },
+          );
+        }
+        return repository.findOneByOrFail({ id: replacement.id });
+      }
+      const identity = {
+        endpoint: previous.endpoint.trim(),
+        p256dh: previous.p256dh.trim(),
+        auth: previous.auth.trim(),
+        isActive: false,
+      };
+      const existing = await repository.findOne({
+        where: { endpoint: identity.endpoint },
+      });
+      if (!existing) {
+        // Cleanup already removed the old identity and its bindings. There is
+        // nothing left to transfer; allow proof-gated fresh registration.
+        return this.createOrReactivate({
+          ...input,
+          previousSubscription: undefined,
+        });
+      }
+      if (
+        existing.isActive ||
+        existing.p256dh !== identity.p256dh ||
+        existing.auth !== identity.auth ||
+        existing.endpoint === endpoint
+      ) {
+        throw new ConflictException(
+          '기존 무효 구독을 확인하지 못했습니다. 설정을 다시 확인해주세요.',
+        );
+      }
+      // One conditional SQL update preserves bindings and rejects competing renewals.
+      const result = await repository.update(
+        { id: existing.id, ...identity },
+        {
+          endpoint,
+          p256dh,
+          auth,
+          userAgent,
+          isActive: true,
+          ...(input.noticeNotificationsEnabled === true
+            ? { noticeNotificationsEnabled: true }
+            : {}),
+          failureCount: 0,
+          lastFailureReason: null,
+          lastNotifiedAt: null,
+        },
+      );
+      if (result.affected !== 1) {
+        throw new ConflictException(
+          '웹 푸시 구독 상태가 변경되었습니다. 다시 시도해주세요.',
+        );
+      }
+      return repository.findOneByOrFail({ id: existing.id });
+    }
+
     const existing = await this.subscriptionRepository.findOne({
       where: { endpoint },
     });
 
     if (existing) {
-      existing.p256dh = p256dh;
-      existing.auth = auth;
-      existing.userAgent = userAgent;
-      existing.isActive = true;
-      if (input.noticeNotificationsEnabled === true) {
-        existing.noticeNotificationsEnabled = true;
+      if (!existing.isActive) {
+        throw new ConflictException(
+          '만료된 웹 푸시 구독입니다. 브라우저 구독을 갱신해주세요.',
+        );
       }
-      existing.lastFailureReason = null;
-      existing.failureCount = 0;
-      return this.subscriptionRepository.save(existing);
+      const result = await this.subscriptionRepository.update(
+        { id: existing.id, endpoint, isActive: true },
+        {
+          p256dh,
+          auth,
+          userAgent,
+          ...(input.noticeNotificationsEnabled === true
+            ? { noticeNotificationsEnabled: true }
+            : {}),
+          lastFailureReason: null,
+          failureCount: 0,
+        },
+      );
+      if (result.affected !== 1) {
+        throw new ConflictException(
+          '웹 푸시 구독 상태가 변경되었습니다. 다시 시도해주세요.',
+        );
+      }
+      return this.subscriptionRepository.findOneByOrFail({ id: existing.id });
     }
 
     const created = this.subscriptionRepository.create({
@@ -72,32 +163,31 @@ export class WebPushSubscriptionService {
     const normalized = endpoint.trim();
     if (!normalized) return;
 
-    const existing = await this.subscriptionRepository.findOne({
-      where: { endpoint: normalized },
-    });
-
-    if (!existing) return;
-
-    existing.isActive = false;
-    await this.subscriptionRepository.save(existing);
+    await this.subscriptionRepository.update(
+      { endpoint: normalized },
+      { isActive: false },
+    );
   }
 
   async deleteByEndpoint(endpoint: string): Promise<void> {
     const normalized = endpoint.trim();
     if (!normalized) return;
 
-    if (this.discussionBindingRepository) {
-      const subscription = await this.subscriptionRepository.findOne({
-        where: { endpoint: normalized },
+    // Delete by the old endpoint before collecting orphaned bindings. A renewal
+    // that won first must retain both its row and its discussion subscriptions.
+    const subscription = this.discussionBindingRepository
+      ? await this.subscriptionRepository.findOne({
+          where: { endpoint: normalized },
+        })
+      : null;
+    const result = await this.subscriptionRepository.delete({
+      endpoint: normalized,
+    });
+    if (subscription && (result.affected ?? 0) > 0) {
+      await this.discussionBindingRepository.delete({
+        subscriptionId: subscription.id,
       });
-      if (subscription) {
-        await this.discussionBindingRepository.delete({
-          subscriptionId: subscription.id,
-        });
-      }
     }
-
-    await this.subscriptionRepository.delete({ endpoint: normalized });
   }
 
   async findAllActive(): Promise<WebPushSubscription[]> {
@@ -107,24 +197,43 @@ export class WebPushSubscriptionService {
   }
 
   async getNoticeNotificationsEnabled(endpoint: string): Promise<boolean> {
+    return (await this.getNoticeStatus(endpoint)).enabled;
+  }
+
+  async getNoticeStatus(endpoint: string): Promise<{
+    enabled: boolean;
+    requiresResubscription: boolean;
+  }> {
     const subscription = await this.subscriptionRepository.findOne({
-      where: { endpoint: endpoint.trim(), isActive: true },
+      where: { endpoint: endpoint.trim() },
     });
-    return subscription?.noticeNotificationsEnabled === true;
+    return {
+      enabled:
+        subscription?.isActive === true &&
+        subscription.noticeNotificationsEnabled === true,
+      requiresResubscription: subscription?.isActive === false,
+    };
   }
 
   async setNoticeNotificationsEnabled(
     endpoint: string,
     enabled: boolean,
   ): Promise<void> {
-    const subscription = await this.subscriptionRepository.findOne({
-      where: { endpoint: endpoint.trim() },
-    });
-    if (!subscription) return;
-
-    subscription.noticeNotificationsEnabled = enabled;
-    if (enabled) subscription.isActive = true;
-    await this.subscriptionRepository.save(subscription);
+    const normalized = endpoint.trim();
+    const result = await this.subscriptionRepository.update(
+      { endpoint: normalized, ...(enabled ? { isActive: true } : {}) },
+      { noticeNotificationsEnabled: enabled },
+    );
+    if (enabled && result.affected === 0) {
+      const subscription = await this.subscriptionRepository.findOne({
+        where: { endpoint: normalized },
+      });
+      if (subscription && !subscription.isActive) {
+        throw new ConflictException(
+          '만료된 웹 푸시 구독입니다. 브라우저 구독을 갱신해주세요.',
+        );
+      }
+    }
   }
 
   async bindToDiscussion(
@@ -264,13 +373,15 @@ export class WebPushSubscriptionService {
     };
   }
 
-  async markSuccess(subscriptionId: number): Promise<void> {
-    await this.subscriptionRepository.update(subscriptionId, {
-      failureCount: 0,
-      lastFailureReason: null,
-      lastNotifiedAt: new Date(),
-      isActive: true,
-    });
+  async markSuccess(subscriptionId: number, endpoint?: string): Promise<void> {
+    await this.subscriptionRepository.update(
+      { id: subscriptionId, isActive: true, ...(endpoint ? { endpoint } : {}) },
+      {
+        failureCount: 0,
+        lastFailureReason: null,
+        lastNotifiedAt: new Date(),
+      },
+    );
   }
 
   /**
@@ -286,22 +397,22 @@ export class WebPushSubscriptionService {
   async markFailure(
     subscriptionId: number,
     reason: string,
-    options: { deactivate?: boolean } = {},
+    options: { deactivate?: boolean; endpoint?: string } = {},
   ): Promise<boolean> {
-    const existing = await this.subscriptionRepository.findOne({
-      where: { id: subscriptionId },
-    });
-    if (!existing) return false;
-
-    existing.failureCount = (existing.failureCount || 0) + 1;
-    existing.lastFailureReason = reason.slice(0, 1000);
     const shouldDeactivate = options.deactivate === true;
-    if (shouldDeactivate) {
-      existing.isActive = false;
-    }
-
-    await this.subscriptionRepository.save(existing);
-    return shouldDeactivate;
+    // An in-flight response for the old endpoint must not affect its replacement.
+    const result = await this.subscriptionRepository.update(
+      {
+        id: subscriptionId,
+        ...(options.endpoint ? { endpoint: options.endpoint } : {}),
+      },
+      {
+        failureCount: () => 'failure_count + 1',
+        lastFailureReason: reason.slice(0, 1000),
+        ...(shouldDeactivate ? { isActive: false } : {}),
+      },
+    );
+    return shouldDeactivate && (result.affected ?? 0) > 0;
   }
 
   /**
@@ -316,21 +427,11 @@ export class WebPushSubscriptionService {
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - safeDays);
 
-    if (this.discussionBindingRepository) {
-      const staleSubscriptions = await this.subscriptionRepository.find({
-        where: { isActive: false, updatedAt: LessThan(cutoffDate) },
-      });
-      const staleSubscriptionIds = staleSubscriptions.map(
-        (subscription) => subscription.id,
-      );
-
-      if (staleSubscriptionIds.length > 0) {
-        await this.discussionBindingRepository.delete({
-          subscriptionId: In(staleSubscriptionIds),
-        });
-      }
-    }
-
+    const staleSubscriptions = this.discussionBindingRepository
+      ? await this.subscriptionRepository.find({
+          where: { isActive: false, updatedAt: LessThan(cutoffDate) },
+        })
+      : [];
     const result = await this.subscriptionRepository
       .createQueryBuilder()
       .delete()
@@ -340,6 +441,17 @@ export class WebPushSubscriptionService {
         cutoffDate,
       })
       .execute();
+    const staleIds = staleSubscriptions.map((subscription) => subscription.id);
+    if (staleIds.length && this.discussionBindingRepository) {
+      await this.discussionBindingRepository
+        .createQueryBuilder()
+        .delete()
+        .where('subscription_id IN (:...staleIds)', { staleIds })
+        .andWhere(
+          'NOT EXISTS (SELECT 1 FROM web_push_subscriptions wps WHERE wps.id = discussion_web_push_bindings.subscription_id)',
+        )
+        .execute();
+    }
 
     return result.affected || 0;
   }

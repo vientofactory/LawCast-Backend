@@ -175,8 +175,8 @@ describe('WebPushNotificationService', () => {
     expect(webPushSubscriptionService.markSuccess).not.toHaveBeenCalled();
     expect(webPushSubscriptionService.markFailure).toHaveBeenCalledWith(
       2,
-      'Gone',
-      { deactivate: true },
+      'HTTP 410: Gone',
+      { deactivate: true, endpoint: mockSubscription(2).endpoint },
     );
     expect(summary).toMatchObject({
       targetCount: 1,
@@ -216,8 +216,8 @@ describe('WebPushNotificationService', () => {
     expect(sendNotification).toHaveBeenCalledTimes(1);
     expect(webPushSubscriptionService.markFailure).toHaveBeenCalledWith(
       4,
-      'Not Found',
-      { deactivate: true },
+      'HTTP 404: Not Found',
+      { deactivate: true, endpoint: mockSubscription(4).endpoint },
     );
     expect(summary).toMatchObject({
       targetCount: 1,
@@ -259,8 +259,8 @@ describe('WebPushNotificationService', () => {
     expect(sendNotification).toHaveBeenCalledTimes(3);
     expect(webPushSubscriptionService.markFailure).toHaveBeenCalledWith(
       5,
-      'Service Unavailable',
-      { deactivate: false },
+      'HTTP 503: Service Unavailable',
+      { deactivate: false, endpoint: mockSubscription(5).endpoint },
     );
     expect(summary).toMatchObject({
       targetCount: 1,
@@ -345,7 +345,7 @@ describe('WebPushNotificationService', () => {
     expect(webPushSubscriptionService.markFailure).toHaveBeenCalledWith(
       7,
       'write EPIPE',
-      { deactivate: false },
+      { deactivate: false, endpoint: mockSubscription(7).endpoint },
     );
     expect(webPushSubscriptionService.markSuccess).not.toHaveBeenCalled();
     expect(summary).toMatchObject({

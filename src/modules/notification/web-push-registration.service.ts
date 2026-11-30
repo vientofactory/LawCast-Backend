@@ -70,6 +70,9 @@ export class WebPushRegistrationService {
           auth: createDto.auth,
           userAgent: req.headers['user-agent'] ?? null,
           noticeNotificationsEnabled: createDto.threadId === undefined,
+          ...(createDto.previousSubscription
+            ? { previousSubscription: createDto.previousSubscription }
+            : {}),
         });
 
       if (createDto.threadId !== undefined) {

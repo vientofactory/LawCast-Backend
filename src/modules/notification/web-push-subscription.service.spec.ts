@@ -20,7 +20,7 @@ describe('WebPushSubscriptionService', () => {
       });
     });
 
-    it('removes every discussion binding before deleting one endpoint subscription', async () => {
+    it('removes orphaned discussion bindings after deleting one endpoint subscription', async () => {
       const subscriptionRepository = {
         findOne: jest.fn().mockResolvedValue({ id: 9 }),
         delete: jest.fn().mockResolvedValue({ affected: 1 }),
@@ -57,40 +57,39 @@ describe('WebPushSubscriptionService', () => {
   });
 
   describe('cleanupInactiveSubscriptions', () => {
-    it('removes bindings for all stale subscriptions before cleanup', async () => {
+    it('collects only orphaned bindings after guarded subscription cleanup', async () => {
+      const execute = jest.fn().mockResolvedValue({ affected: 2 });
+      const where = jest.fn().mockReturnValue({ execute });
       const subscriptionRepository = {
         find: jest.fn().mockResolvedValue([{ id: 9 }, { id: 10 }]),
-        createQueryBuilder: jest.fn().mockReturnValue({
-          delete: jest.fn().mockReturnValue({
-            from: jest.fn().mockReturnValue({
-              where: jest.fn().mockReturnValue({
-                execute: jest.fn().mockResolvedValue({ affected: 2 }),
-              }),
-            }),
-          }),
-        }),
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue({ delete: () => ({ from: () => ({ where }) }) }),
       } as unknown as Repository<WebPushSubscription>;
+      const bindingExecute = jest.fn().mockResolvedValue({ affected: 2 });
+      const andWhere = jest.fn().mockReturnValue({ execute: bindingExecute });
+      const bindingWhere = jest.fn().mockReturnValue({ andWhere });
       const bindingRepository = {
-        delete: jest.fn().mockResolvedValue({ affected: 2 }),
+        createQueryBuilder: jest
+          .fn()
+          .mockReturnValue({ delete: () => ({ where: bindingWhere }) }),
       } as unknown as Repository<DiscussionWebPushBinding>;
-
       const service = new WebPushSubscriptionService(
         subscriptionRepository,
         bindingRepository,
       );
       await service.cleanupInactiveSubscriptions(14);
-
-      // Bindings are collected with the exact same condition as the
-      // subscription delete (inactive + past retention).
       expect(subscriptionRepository.find).toHaveBeenCalledWith({
         where: { isActive: false, updatedAt: LessThan(expect.any(Date)) },
       });
-      expect(bindingRepository.delete).toHaveBeenCalledWith({
-        subscriptionId: expect.objectContaining({
-          _type: 'in',
-          _value: [9, 10],
-        }),
-      });
+      expect(bindingWhere).toHaveBeenCalledWith(
+        'subscription_id IN (:...staleIds)',
+        { staleIds: [9, 10] },
+      );
+      expect(andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('NOT EXISTS'),
+      );
+      expect(bindingExecute).toHaveBeenCalledTimes(1);
     });
 
     it('should delete only inactive subscriptions older than cutoff and return affected count', async () => {
@@ -150,58 +149,54 @@ describe('WebPushSubscriptionService', () => {
   });
 
   describe('markFailure', () => {
-    function createServiceWithSubscription(subscription: {
-      id: number;
-      failureCount: number;
-      isActive: boolean;
-    }) {
-      const save = jest.fn().mockImplementation(async (entity) => entity);
-      const findOne = jest.fn().mockResolvedValue(subscription);
-      const repository = {
-        findOne,
-        save,
-      } as unknown as Repository<WebPushSubscription>;
-      return {
-        service: new WebPushSubscriptionService(repository),
-        subscription: subscription as WebPushSubscription,
-        save,
-      };
-    }
-
-    it('deactivates immediately when a push service reports 404/410', async () => {
-      const { service, subscription, save } = createServiceWithSubscription({
-        id: 12,
-        failureCount: 0,
-        isActive: true,
-      });
-
-      const deactivated = await service.markFailure(12, 'Gone', {
-        deactivate: true,
-      });
-
-      expect(deactivated).toBe(true);
-      expect(subscription.isActive).toBe(false);
-      expect(subscription.failureCount).toBe(1);
-      expect(save).toHaveBeenCalledWith(subscription);
+    it('atomically counts a permanent failure and deactivates only the matching endpoint', async () => {
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const service = new WebPushSubscriptionService({
+        update,
+      } as unknown as Repository<WebPushSubscription>);
+      expect(
+        await service.markFailure(12, 'Gone', {
+          deactivate: true,
+          endpoint: 'https://push.example/old',
+        }),
+      ).toBe(true);
+      expect(update).toHaveBeenCalledWith(
+        { id: 12, endpoint: 'https://push.example/old' },
+        {
+          failureCount: expect.any(Function),
+          lastFailureReason: 'Gone',
+          isActive: false,
+        },
+      );
+      expect(update.mock.calls[0][1].failureCount()).toBe('failure_count + 1');
     });
 
-    it('keeps the subscription retryable after repeated transient failures', async () => {
-      const { service, subscription } = createServiceWithSubscription({
-        id: 12,
-        failureCount: 20,
-        isActive: true,
-      });
-
-      const deactivated = await service.markFailure(
-        12,
-        'Push service temporarily failed',
+    it('records transient failures without changing active state', async () => {
+      const update = jest.fn().mockResolvedValue({ affected: 1 });
+      const service = new WebPushSubscriptionService({
+        update,
+      } as unknown as Repository<WebPushSubscription>);
+      expect(await service.markFailure(12, 'Service Unavailable')).toBe(false);
+      expect(update).toHaveBeenCalledWith(
+        { id: 12 },
+        {
+          failureCount: expect.any(Function),
+          lastFailureReason: 'Service Unavailable',
+        },
       );
+    });
 
-      // Transient failures (429/5xx/network) must never invalidate the
-      // subscription; they are only counted for observability.
-      expect(deactivated).toBe(false);
-      expect(subscription.isActive).toBe(true);
-      expect(subscription.failureCount).toBe(21);
+    it('does not report deactivation when the endpoint was replaced or removed', async () => {
+      const update = jest.fn().mockResolvedValue({ affected: 0 });
+      const service = new WebPushSubscriptionService({
+        update,
+      } as unknown as Repository<WebPushSubscription>);
+      expect(
+        await service.markFailure(12, 'Gone', {
+          deactivate: true,
+          endpoint: 'https://push.example/old',
+        }),
+      ).toBe(false);
     });
   });
 

@@ -373,7 +373,10 @@ export class WebPushNotificationService {
           },
         );
 
-        await this.webPushSubscriptionService.markSuccess(subscription.id);
+        await this.webPushSubscriptionService.markSuccess(
+          subscription.id,
+          subscription.endpoint,
+        );
         return { success: true, deactivated: false };
       } catch (error) {
         const statusCode = this.extractStatusCode(error);
@@ -395,8 +398,8 @@ export class WebPushNotificationService {
 
         const deactivated = await this.webPushSubscriptionService.markFailure(
           subscription.id,
-          message,
-          { deactivate: shouldDeactivate },
+          statusCode === null ? message : `HTTP ${statusCode}: ${message}`,
+          { deactivate: shouldDeactivate, endpoint: subscription.endpoint },
         );
 
         LoggerUtils.debugDev(
