@@ -121,44 +121,49 @@ describe('SemanticSearchService', () => {
   });
 
   it('returns notice-deduplicated semantic hits', async () => {
-    const service = createService();
-    mockGet.mockResolvedValue({
-      data: {
-        query: '세입자 보호',
-        k: 5,
-        model: 'nlpai-lab/KURE-v1',
-        lastUpdateAt: STAMP,
-        results: [
-          sidecarChunk(101, '첫 번째 청크'),
-          sidecarChunk(101, '중복 청크'),
-          sidecarChunk(102, '다른 공고'),
-        ],
-      },
-    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(STAMP));
+    try {
+      const service = createService();
+      mockGet.mockResolvedValue({
+        data: {
+          query: '세입자 보호',
+          k: 5,
+          model: 'nlpai-lab/KURE-v1',
+          lastUpdateAt: STAMP,
+          results: [
+            sidecarChunk(101, '첫 번째 청크'),
+            sidecarChunk(101, '중복 청크'),
+            sidecarChunk(102, '다른 공고'),
+          ],
+        },
+      });
 
-    const result = await service.searchSemantic('세입자 보호', 5);
+      const result = await service.searchSemantic('세입자 보호', 5);
 
-    expect(result.mode).toBe('semantic');
-    expect(result.fallbackReason).toBeNull();
-    expect(result.lastUpdateAt).toBe(STAMP);
-    expect(result.results).toHaveLength(2);
-    expect(result.results[0]).toEqual({
-      noticeNum: 101,
-      subject: '법률안 101',
-      committee: '법제사법위원회',
-      section: '제안이유',
-      score: 0.5,
-      excerpt: '첫 번째 청크',
-    });
-    // One oversized chunk window (k * 3) per request; a short sidecar
-    // answer means the corpus is exhausted, so no widening is attempted.
-    // Every window carries its own axios timeout (here the untouched
-    // default: the whole 10s budget is still left on the first pass).
-    expect(mockGet).toHaveBeenCalledWith('/search', {
-      params: { query: '세입자 보호', k: 15 },
-      timeout: 10000,
-    });
-    expect(searchCalls()).toHaveLength(1);
+      expect(result.mode).toBe('semantic');
+      expect(result.fallbackReason).toBeNull();
+      expect(result.lastUpdateAt).toBe(STAMP);
+      expect(result.results).toHaveLength(2);
+      expect(result.results[0]).toEqual({
+        noticeNum: 101,
+        subject: '법률안 101',
+        committee: '법제사법위원회',
+        section: '제안이유',
+        score: 0.5,
+        excerpt: '첫 번째 청크',
+      });
+      // One oversized chunk window (k * 3) per request; a short sidecar
+      // answer means the corpus is exhausted, so no widening is attempted.
+      // Every window carries its own axios timeout (here the untouched
+      // default: the whole 10s budget is still left on the first pass).
+      expect(mockGet).toHaveBeenCalledWith('/search', {
+        params: { query: '세입자 보호', k: 15 },
+        timeout: 10000,
+      });
+      expect(searchCalls()).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('keeps weak hits out of results and passes them alongside', async () => {
@@ -713,24 +718,53 @@ describe('SemanticSearchService', () => {
       }
     });
 
+    it('subtracts a one-millisecond clock advance before the first search request', async () => {
+      let elapsed = 0;
+      const clock = jest
+        .spyOn(Date, 'now')
+        .mockImplementation(() => BUDGET_START + elapsed++);
+      try {
+        const service = createService();
+        mockGet.mockResolvedValue({
+          data: {
+            query: '질의',
+            k: 15,
+            model: 'nlpai-lab/KURE-v1',
+            results: [sidecarChunk(101, '청크')],
+            weakResults: [],
+          },
+        });
+        await service.searchSemantic('질의', 5);
+        expect(requestTimeouts()).toEqual([9999]);
+        expect(mockSearchNotices).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it('falls back to the per-window timeout when no total budget is configured', async () => {
-      // The ConfigService mock returns undefined for totalTimeoutMs here,
-      // so the loop budget equals the 10s per-window ceiling.
-      const service = createService();
-      mockGet.mockResolvedValue({
-        data: {
-          query: '질의',
-          k: 15,
-          model: 'nlpai-lab/KURE-v1',
-          lastUpdateAt: STAMP,
-          results: [sidecarChunk(101, '청크')],
-          weakResults: [],
-        },
-      });
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(STAMP));
+      try {
+        // The ConfigService mock returns undefined for totalTimeoutMs here,
+        // so the loop budget equals the 10s per-window ceiling.
+        const service = createService();
+        mockGet.mockResolvedValue({
+          data: {
+            query: '질의',
+            k: 15,
+            model: 'nlpai-lab/KURE-v1',
+            lastUpdateAt: STAMP,
+            results: [sidecarChunk(101, '청크')],
+            weakResults: [],
+          },
+        });
 
-      await service.searchSemantic('질의', 5);
+        await service.searchSemantic('질의', 5);
 
-      expect(requestTimeouts()).toEqual([10000]);
+        expect(requestTimeouts()).toEqual([10000]);
+      } finally {
+        clock.mockRestore();
+      }
     });
   });
 
