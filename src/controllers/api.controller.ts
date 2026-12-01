@@ -1,4 +1,8 @@
 import {
+  CONSULTATION_KINDS,
+  parseConsultationKind,
+} from '../utils/consultation-kind';
+import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiQuery,
@@ -6,6 +10,7 @@ import {
 } from '@nestjs/swagger';
 import {
   Controller,
+  BadRequestException,
   Delete,
   Get,
   Post,
@@ -246,6 +251,11 @@ export class ApiController {
   })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
   @ApiQuery({ name: 'isDone', required: false, type: Boolean })
+  @ApiQuery({
+    name: 'consultationStatus',
+    required: false,
+    enum: [...CONSULTATION_KINDS],
+  })
   @ApiQuery({ name: 'noticeNums', required: false, type: String })
   @ApiQuery({
     name: 'searchMode',
@@ -274,6 +284,7 @@ export class ApiController {
     @Query('isDone') isDoneRaw?: string,
     @Query('noticeNums') noticeNums?: string,
     @Query('searchMode') searchModeRaw?: string,
+    @Query('consultationStatus') consultationStatusRaw?: string,
   ) {
     assertValidPage(page);
     assertSearchLength(search);
@@ -283,6 +294,9 @@ export class ApiController {
     const isDone =
       isDoneRaw === 'true' ? true : isDoneRaw === 'false' ? false : undefined;
     const searchMode = this.parseSearchMode(searchModeRaw);
+    const consultationStatus = parseConsultationKind(consultationStatusRaw);
+    if (consultationStatusRaw && !consultationStatus)
+      throw new BadRequestException('Invalid consultationStatus');
     // Scoped notice-number lists (digest view) have no query to rank, so they
     // always take the keyword path.
     if (searchMode !== 'keyword' && !(noticeNums || '').trim()) {
@@ -294,6 +308,7 @@ export class ApiController {
         endDate,
         sortOrder: sortOrder === 'asc' ? 'asc' : 'desc',
         isDone,
+        consultationStatus,
         page,
         limit,
       });
@@ -308,6 +323,7 @@ export class ApiController {
       endDate,
       sortOrder: sortOrder === 'asc' ? 'asc' : 'desc',
       isDone,
+      consultationStatus,
       noticeNums,
     });
     return ApiResponseUtils.success(archiveResult);

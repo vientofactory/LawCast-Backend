@@ -1,3 +1,4 @@
+import { prepareConsultationDatabase } from './utils/consultation-sql';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -62,6 +63,7 @@ import { AdminNoticesModule } from './modules/admin-notices/admin-notices.module
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
         type: 'better-sqlite3',
+        prepareDatabase: prepareConsultationDatabase,
         database: configService.get<string>('database.path'),
         entities: [
           Webhook,

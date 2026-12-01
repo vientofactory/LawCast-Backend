@@ -44,6 +44,7 @@ export interface BoardNoticeItem {
   link: string;
   contentId: string | null;
   isDone: boolean;
+  noticePeriod?: string | null;
   aiSummary: string | null;
   aiSummaryStatus: AISummaryStatus;
   attachments: { pdfFile: string; hwpFile: string };
@@ -89,6 +90,8 @@ export interface BoardSearchResult {
   };
 }
 
+import { type ConsultationKind } from '../../utils/consultation-kind';
+
 export interface BoardSearchParams {
   searchMode: BoardSearchMode;
   search: string;
@@ -97,6 +100,7 @@ export interface BoardSearchParams {
   endDate?: string;
   sortOrder?: 'asc' | 'desc';
   isDone?: boolean;
+  consultationStatus?: ConsultationKind;
   page: number;
   limit: number;
 }
@@ -115,6 +119,7 @@ interface RawBoardItem {
   link: string;
   contentId?: string | null;
   isDone?: boolean;
+  noticePeriod?: string | null;
   aiSummary?: string | null;
   aiSummaryStatus?: AISummaryStatus;
   attachments?: { pdfFile?: string; hwpFile?: string };
@@ -134,6 +139,7 @@ function toBoardItem(item: RawBoardItem): BoardNoticeItem {
     link: item.link,
     contentId: item.contentId ?? null,
     isDone: item.isDone ?? false,
+    noticePeriod: item.noticePeriod ?? null,
     aiSummary: item.aiSummary ?? null,
     aiSummaryStatus:
       item.aiSummaryStatus ??
@@ -278,6 +284,7 @@ export class NoticesHybridSearchService {
         startDate: range.startDate,
         endDate: range.endDate,
         isDone: params.isDone,
+        consultationStatus: params.consultationStatus,
       });
     } catch (error) {
       this.logger.warn(
@@ -305,6 +312,7 @@ export class NoticesHybridSearchService {
       endDate: params.endDate,
       sortOrder: params.sortOrder,
       isDone: params.isDone,
+      consultationStatus: params.consultationStatus,
     });
 
     return {
@@ -370,6 +378,7 @@ export class NoticesHybridSearchService {
         startDate: range.startDate,
         endDate: range.endDate,
         isDone: params.isDone,
+        consultationStatus: params.consultationStatus,
         offset: start,
         limit: safeLimit,
       });
@@ -409,6 +418,7 @@ export class NoticesHybridSearchService {
               ? { search }
               : { noticeNum: exactNumber }),
             proposer,
+            consultationStatus: params.consultationStatus,
           });
 
     const present = new Set(matchingNoticeNums);
@@ -430,6 +440,25 @@ export class NoticesHybridSearchService {
     ];
     const totalArchiveCount = await this.noticeArchiveService.getArchiveCount();
 
+    const weakCandidates = params.consultationStatus
+      ? new Set(
+          (
+            await this.noticeArchiveService.getArchiveNoticesByRankedNums({
+              noticeNums: semantic.weakResults.map((hit) => hit.noticeNum),
+              proposer: proposer || undefined,
+              startDate: range.startDate,
+              endDate: range.endDate,
+              isDone: params.isDone,
+              consultationStatus: params.consultationStatus,
+              offset: 0,
+              limit: 0,
+            })
+          ).matchingNoticeNums,
+        )
+      : null;
+    const weakResults = semantic.weakResults.filter(
+      (hit) => !weakCandidates || weakCandidates.has(hit.noticeNum),
+    );
     return {
       items,
       page: safePage,
@@ -449,8 +478,8 @@ export class NoticesHybridSearchService {
         lastUpdateAt: semantic.lastUpdateAt,
         candidateTotal: rankedNums.length,
         weakResults: preferred.length
-          ? semantic.weakResults.filter((hit) => !present.has(hit.noticeNum))
-          : semantic.weakResults,
+          ? weakResults.filter((hit) => !present.has(hit.noticeNum))
+          : weakResults,
         ...(exact.suggestedQuery
           ? { suggestedQuery: exact.suggestedQuery }
           : {}),
