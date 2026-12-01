@@ -372,7 +372,7 @@ export class DiscordBridgeAdminAnnouncementCommandService {
       await interaction.deferUpdate().catch(() => {});
       await interaction
         .editReply({
-          content: `⛔ 확인 키워드가 일치하지 않습니다. ${this.ANNOUNCEMENT_CONFIRM_KEYWORD} 를 입력해 주세요.`,
+          content: `⛔ 확인 키워드가 일치하지 않습니다. ${this.ANNOUNCEMENT_CONFIRM_KEYWORD}를 입력해 주세요.`,
           embeds: [],
           components: [
             new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -424,7 +424,7 @@ export class DiscordBridgeAdminAnnouncementCommandService {
 
     await interaction
       .editReply({
-        content: `확인 키워드 ${this.ANNOUNCEMENT_CONFIRM_KEYWORD} 입력 후 최종 전송 버튼을 눌러주세요.`,
+        content: `확인 키워드 ${this.ANNOUNCEMENT_CONFIRM_KEYWORD}를 입력한 뒤 최종 전송 버튼을 눌러 주세요.`,
         embeds: [summaryEmbed],
         components: [row],
       })

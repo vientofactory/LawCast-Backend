@@ -239,7 +239,7 @@ describe('DiscussionsController', () => {
       const res = await controller.deleteComment(1, dto, {} as Request);
       expect(res.success).toBe(true);
       expect(res.data).toEqual(mockDeleted);
-      expect(res.message).toBe('의견이 성공적으로 삭제되었습니다.');
+      expect(res.message).toBe('의견이 삭제되었습니다.');
     });
   });
 

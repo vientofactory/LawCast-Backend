@@ -60,10 +60,10 @@ describe('ApiResponseUtils', () => {
 
       expect(result).toEqual({
         success: true,
-        message: '웹훅이 성공적으로 등록되고 테스트되었습니다',
+        message: '웹훅이 등록되고 테스트되었습니다',
         data: {
           success: true,
-          message: '웹훅이 성공적으로 등록되고 테스트되었습니다',
+          message: '웹훅이 등록되고 테스트되었습니다',
           testResult: {
             success: true,
             error: null,
@@ -253,7 +253,7 @@ describe('ApiResponseUtils', () => {
       expect(exception).toBeInstanceOf(BadRequestException);
       expect(exception.getResponse()).toEqual({
         success: false,
-        message: '작업증명 검증에 실패했습니다. 잠시 후 다시 시도해주세요.',
+        message: '작업증명 검증에 실패했습니다. 잠시 후 다시 시도해 주세요.',
       });
     });
   });
@@ -304,11 +304,12 @@ describe('ApiResponseUtils', () => {
         },
         {
           errorType: 'RATE_LIMITED',
-          expectedMessage: '요청이 제한되었습니다. 잠시 후 다시 시도해주세요.',
+          expectedMessage: '요청이 제한되었습니다. 잠시 후 다시 시도해 주세요.',
         },
         {
           errorType: 'NETWORK_ERROR',
-          expectedMessage: '네트워크 오류가 발생했습니다. 연결을 확인해주세요.',
+          expectedMessage:
+            '네트워크 오류가 발생했습니다. 연결을 확인해 주세요.',
         },
       ];
 

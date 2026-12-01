@@ -677,7 +677,7 @@ describe('DiscussionsService', () => {
 
       const res = await service.deleteComment(1, { password: 'deletePass' });
       expect(res.isDeleted).toBe(true);
-      expect(res.content).toBe('작성자에 의해 삭제된 의견입니다.');
+      expect(res.content).toBe('작성자가 삭제한 의견입니다.');
     });
 
     it('should reject deletion once the parent thread is closed', async () => {
@@ -972,7 +972,7 @@ describe('DiscussionsService', () => {
       const result = await service.adminHideComment(10);
 
       expect(result.isDeleted).toBe(true);
-      expect(result.content).toBe('관리자에 의해 삭제된 의견입니다.');
+      expect(result.content).toBe('관리자가 삭제한 의견입니다.');
       expect(commentRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ deletedBy: 'admin' }),
       );
@@ -1027,7 +1027,7 @@ describe('DiscussionsService', () => {
         DiscussionComment,
         expect.objectContaining({
           messageType: DiscussionMessageType.SYSTEM,
-          content: '관리자에 의해 토론이 잠기고 닫혔습니다.',
+          content: '관리자가 토론을 잠그고 닫았습니다.',
         }),
       );
     });
@@ -1059,7 +1059,7 @@ describe('DiscussionsService', () => {
       expect(manager.create).toHaveBeenCalledWith(
         DiscussionComment,
         expect.objectContaining({
-          content: '관리자에 의해 토론이 잠겼습니다.',
+          content: '관리자가 토론을 잠갔습니다.',
         }),
       );
     });
@@ -1091,7 +1091,7 @@ describe('DiscussionsService', () => {
       expect(manager.create).toHaveBeenCalledWith(
         DiscussionComment,
         expect.objectContaining({
-          content: '관리자에 의해 토론 잠금이 해제되었습니다.',
+          content: '관리자가 토론 잠금을 해제했습니다.',
         }),
       );
     });

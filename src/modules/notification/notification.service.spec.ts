@@ -1,7 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { ConfigService } from '@nestjs/config';
-import { NotificationService } from './notification.service';
+import {
+  NotificationService,
+  type ChangeNotificationPayload,
+} from './notification.service';
 import { NoticeChangeSource } from '../change-tracking/notice-change-source.enum';
 import { CHANGE_EVENT_TYPE } from '../change-tracking/notice-change-event.entity';
 import { CacheService } from '../cache/cache.service';
@@ -701,7 +704,7 @@ describe('NotificationService', () => {
         '입법예고 신규 감지 (2건)',
       );
       expect(mockMessageBuilder.setDescription).toHaveBeenCalledWith(
-        '최근에 2개 법률안이 신규 감지되었습니다.\nAI 요약과 법률안 원문을 확인하려면 아래 링크를 클릭하세요.',
+        '최근에 2개 법률안이 새로 감지되었습니다.\nAI 요약과 법률안 원문을 확인하려면 아래 링크를 클릭하세요.',
       );
       expect(mockMessageBuilder.addField).not.toHaveBeenCalledWith(
         '영향 법률안 수',
@@ -778,6 +781,90 @@ describe('NotificationService', () => {
       expect(decodedNums.length).toBe(40);
       expect(decodedNums[0]).toBe('7000000');
       expect(decodedNums[39]).toBe('7000039');
+    });
+  });
+
+  describe('transition opinion guidance', () => {
+    const payload: ChangeNotificationPayload = {
+      noticeNum: 2210123,
+      subject: '이관된 법률안',
+      eventType: CHANGE_EVENT_TYPE.UPDATED,
+      changedFields: ['contentId'],
+      eventHash: 'transition-hash',
+      eventHeight: 3,
+      eventId: 101,
+      isNsmToPalTransition: true,
+    };
+    const webhooks: Webhook[] = [
+      {
+        id: 31,
+        url: 'https://discord.com/api/webhooks/31/token31',
+        isActive: true,
+      } as Webhook,
+    ];
+    const expectedGuidance =
+      '의견수렴 기간에는 [국회 공식 입법예고 페이지](https://pal.assembly.go.kr/napal/lgsltpa/lgsltpaOpn/list.do)에서 의견을 등록할 수 있습니다. 접수 기간과 등록 방법은 해당 페이지에서 확인해 주세요.';
+
+    it.each(['single', 'single-item digest', 'multi-item digest'] as const)(
+      'adds period-scoped official opinion guidance for a %s',
+      async (mode) => {
+        mockDiscordWebhook.send.mockResolvedValue(undefined);
+        if (mode === 'single') {
+          await service.sendDiscordNsmToPalTransitionBatch(payload, webhooks);
+        } else {
+          await service.sendDiscordNsmToPalTransitionDigestBatch(
+            mode === 'multi-item digest'
+              ? [payload, { ...payload, noticeNum: 2210124, eventId: 102 }]
+              : [payload],
+            webhooks,
+          );
+        }
+
+        const guidanceFields = mockMessageBuilder.addField.mock.calls.filter(
+          (call) => call[0] === '의견 등록 안내',
+        );
+        expect(guidanceFields).toEqual([
+          ['의견 등록 안내', expectedGuidance, false],
+        ]);
+        expect(mockMessageBuilder.setTitle).toHaveBeenCalledWith(
+          mode === 'multi-item digest'
+            ? '국회 입법예고로 이관 감지 (2건)'
+            : '국회 입법예고로 이관 감지',
+        );
+        expect(mockMessageBuilder.addField).toHaveBeenCalledWith(
+          '자세히 보기',
+          expect.stringContaining(
+            mode === 'multi-item digest'
+              ? '[이관 내역 모아보기]('
+              : '[이관 상세](',
+          ),
+          mode === 'multi-item digest',
+        );
+        expect(mockDiscordWebhook.send).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('does not add opinion guidance to ordinary change notifications', async () => {
+      mockDiscordWebhook.send.mockResolvedValue(undefined);
+      await service.sendDiscordChangeNotificationBatch(
+        { ...payload, isNsmToPalTransition: false, changedFields: ['subject'] },
+        webhooks,
+      );
+      expect(mockMessageBuilder.addField).not.toHaveBeenCalledWith(
+        '의견 등록 안내',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('does not build an embed for an empty transition digest', async () => {
+      const results = await service.sendDiscordNsmToPalTransitionDigestBatch(
+        [],
+        webhooks,
+      );
+      expect(results).toEqual([]);
+      expect(MockedMessageBuilder).not.toHaveBeenCalled();
+      expect(mockDiscordWebhook.send).not.toHaveBeenCalled();
     });
   });
 });

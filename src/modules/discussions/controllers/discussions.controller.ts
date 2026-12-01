@@ -131,10 +131,7 @@ export class DiscussionsController {
       dto,
       clientIp,
     );
-    return ApiResponseUtils.success(
-      data,
-      '토론 스레드가 성공적으로 개설되었습니다.',
-    );
+    return ApiResponseUtils.success(data, '토론 스레드가 개설되었습니다.');
   }
 
   /**
@@ -189,7 +186,7 @@ export class DiscussionsController {
       dto,
       clientIp,
     );
-    return ApiResponseUtils.success(data, '의견이 성공적으로 등록되었습니다.');
+    return ApiResponseUtils.success(data, '의견이 등록되었습니다.');
   }
 
   /**
@@ -203,7 +200,7 @@ export class DiscussionsController {
   ) {
     await this.rateLimitService.assertAllowed(req, 'write');
     const data = await this.discussionsService.updateComment(commentId, dto);
-    return ApiResponseUtils.success(data, '의견이 성공적으로 수정되었습니다.');
+    return ApiResponseUtils.success(data, '의견이 수정되었습니다.');
   }
 
   /**
@@ -217,7 +214,7 @@ export class DiscussionsController {
   ) {
     await this.rateLimitService.assertAllowed(req, 'write');
     const data = await this.discussionsService.deleteComment(commentId, dto);
-    return ApiResponseUtils.success(data, '의견이 성공적으로 삭제되었습니다.');
+    return ApiResponseUtils.success(data, '의견이 삭제되었습니다.');
   }
 
   /**

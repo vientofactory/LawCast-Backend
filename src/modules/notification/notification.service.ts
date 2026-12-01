@@ -49,6 +49,7 @@ export class NotificationService {
 
   private readonly DEFAULT_NATL_ASSEMBLY_URL =
     'https://pal.assembly.go.kr/napal/lgsltpa/lgsltpaOpn/list.do';
+  private readonly NSM_TO_PAL_OPINION_GUIDANCE = `의견수렴 기간에는 [국회 공식 입법예고 페이지](${this.DEFAULT_NATL_ASSEMBLY_URL})에서 의견을 등록할 수 있습니다. 접수 기간과 등록 방법은 해당 페이지에서 확인해 주세요.`;
   private readonly MAX_NOTICE_NUMS_IN_DIGEST_URL = 40;
   private readonly PROPOSAL_REASON_MISSING_GUIDANCE =
     '법률안 제안이유를 아직 수집하지 못했습니다. 자세히 보기 링크를 통해 국회 페이지에서 직접 확인해 주세요.';
@@ -509,6 +510,7 @@ export class NotificationService {
       )
       .addField('법률안명', payload.subject, false)
       .addField('의안번호', String(payload.noticeNum), true)
+      .addField('의견 등록 안내', this.NSM_TO_PAL_OPINION_GUIDANCE, false)
       .addField('자세히 보기', `[이관 상세](${detailUrl})`, false)
       .setColor(APP_CONSTANTS.COLORS.DISCORD.PRIMARY)
       .setTimestamp()
@@ -567,6 +569,7 @@ export class NotificationService {
         `${uniqueNoticeNums.length.toLocaleString()}건`,
         true,
       )
+      .addField('의견 등록 안내', this.NSM_TO_PAL_OPINION_GUIDANCE, false)
       .addField('자세히 보기', `[이관 내역 모아보기](${detailUrl})`, true)
       .addField('감지 항목', this.truncateForEmbed(itemLines.join('\n')), false)
       .setColor(APP_CONSTANTS.COLORS.DISCORD.PRIMARY)
@@ -732,7 +735,7 @@ export class NotificationService {
     }
 
     const description = [
-      `최근에 ${notices.length.toLocaleString()}개 법률안이 신규 감지되었습니다.`,
+      `최근에 ${notices.length.toLocaleString()}개 법률안이 새로 감지되었습니다.`,
       'AI 요약과 법률안 원문을 확인하려면 아래 링크를 클릭하세요.',
     ].join('\n');
 
@@ -988,9 +991,9 @@ export class NotificationService {
       discordWebhook.setUsername('LawCast 알리미');
 
       const description = [
-        '웹훅이 정상적으로 설정되었습니다!',
+        '웹훅이 설정되었습니다!',
         '새로운 입법예고가 감지되면 이 채널로 알림을 받게 됩니다.',
-        '알림 수신을 원치 않으실 경우 언제든지 웹훅을 삭제하실 수 있습니다.',
+        '알림 수신을 원하지 않으시면 언제든지 웹훅을 삭제하실 수 있습니다.',
       ].join('\n');
 
       const testEmbed = new MessageBuilder()
