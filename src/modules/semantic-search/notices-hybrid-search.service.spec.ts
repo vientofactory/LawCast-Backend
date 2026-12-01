@@ -144,6 +144,112 @@ describe('NoticesHybridSearchService', () => {
     );
   });
 
+  it('preserves periods and filters ranked, cache and weak candidates together', async () => {
+    searchSemantic.mockResolvedValue(
+      semanticResponse({
+        results: [hit(1)],
+        weakResults: [hit(2, 0.3), hit(3, 0.3)],
+      }),
+    );
+    getArchiveNoticesByRankedNums
+      .mockResolvedValueOnce({
+        items: [
+          archiveItem(1, {
+            noticePeriod: '2020-01-01 ~ 2020-01-02',
+            isDone: true,
+          }),
+        ],
+        matchingNoticeNums: [1],
+      })
+      .mockResolvedValueOnce({ items: [], matchingNoticeNums: [2] });
+    const result = await service.search(
+      baseParams({ consultationStatus: 'ended' }),
+    );
+    expect(result.items[0].noticePeriod).toBe('2020-01-01 ~ 2020-01-02');
+    expect(result.semantic?.weakResults.map((item) => item.noticeNum)).toEqual([
+      2,
+    ]);
+    expect(getArchiveNoticesByRankedNums).toHaveBeenCalledWith(
+      expect.objectContaining({ consultationStatus: 'ended', noticeNums: [1] }),
+    );
+    expect(getCacheOnlySearchMatches).toHaveBeenCalledWith(
+      expect.objectContaining({ consultationStatus: 'ended' }),
+    );
+  });
+  it.each(
+    ['semantic', 'auto'].flatMap((searchMode) =>
+      ['pre_notice', 'open', 'ended', 'scheduled', 'unknown'].flatMap(
+        (consultationStatus) =>
+          [undefined, false, true].map((isDone) => ({
+            searchMode,
+            consultationStatus,
+            isDone,
+          })),
+      ),
+    ),
+  )(
+    'preserves combined $consultationStatus/isDone=$isDone filters in $searchMode ranking and fallback',
+    async ({ searchMode, consultationStatus, isDone }) => {
+      const startDate = new Date('2026-11-30T15:00:00Z');
+      const endDate = new Date('2026-12-01T14:59:59.999Z');
+      parseDateRange.mockReturnValue({
+        startDate,
+        endDate,
+        startDateRaw: '2026-12-01',
+        endDateRaw: '2026-12-01',
+      });
+      searchSemantic.mockResolvedValue(
+        semanticResponse({ results: [hit(1)], weakResults: [hit(2, 0.3)] }),
+      );
+      const input = baseParams({
+        searchMode,
+        consultationStatus,
+        isDone,
+        search: '형법',
+        proposer: '홍길동',
+        startDate: '2026-12-01',
+        endDate: '2026-12-01',
+        page: 2,
+        limit: 1,
+        sortOrder: 'asc',
+      });
+      const result = await service.search(input);
+      for (const [params] of getArchiveNoticesByRankedNums.mock.calls) {
+        expect(params).toEqual(
+          expect.objectContaining({
+            consultationStatus,
+            isDone,
+            proposer: '홍길동',
+            startDate,
+            endDate,
+          }),
+        );
+      }
+      expect(getArchiveNoticesByRankedNums).toHaveBeenCalledTimes(2);
+      expect(getCacheOnlySearchMatches).not.toHaveBeenCalled();
+      expect(result.items).toEqual([]);
+      expect(result.total).toBe(0);
+      expect(result.semantic?.weakResults).toEqual([]);
+      searchSemantic.mockResolvedValue(
+        semanticResponse({ mode: 'keyword_fallback' }),
+      );
+      await service.search(input);
+      expect(getArchivedNotices).toHaveBeenCalledWith(
+        expect.objectContaining({
+          consultationStatus,
+          isDone,
+          proposer: '홍길동',
+          startDate: '2026-12-01',
+          endDate: '2026-12-01',
+          search: '형법',
+          page: 2,
+          limit: 1,
+          sortOrder: 'asc',
+        }),
+      );
+    },
+  );
+
   it('keeps the keyword path untouched in keyword mode', async () => {
     const result = await service.search(
       baseParams({ searchMode: 'keyword', search: '임대차' }),

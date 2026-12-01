@@ -95,6 +95,12 @@ import {
 } from '../crawling/utils/competent-authority-autocomplete.utils';
 import { extractProposerName } from '../../utils/proposer.utils';
 
+import {
+  type ConsultationKind,
+  getConsultationToday,
+} from '../../utils/consultation-kind';
+import { consultationKindSql } from '../../utils/consultation-sql';
+
 export interface ArchiveListQuery {
   page: number;
   limit: number;
@@ -104,6 +110,7 @@ export interface ArchiveListQuery {
   endDate?: Date;
   sortOrder?: 'asc' | 'desc';
   isDone?: boolean;
+  consultationStatus?: ConsultationKind;
 }
 
 export interface ArchiveOffsetQuery {
@@ -115,6 +122,7 @@ export interface ArchiveOffsetQuery {
   endDate?: Date;
   sortOrder?: 'asc' | 'desc';
   isDone?: boolean;
+  consultationStatus?: ConsultationKind;
   /** Pre-computed total; when provided, the COUNT query is skipped. */
   knownTotal?: number;
 }
@@ -136,6 +144,7 @@ export interface ArchiveNoticeItem {
   link: string;
   contentId: string | null;
   isDone: boolean;
+  noticePeriod?: string | null;
   aiSummary: string | null;
   aiSummaryStatus: AISummaryStatus;
   attachments: {
@@ -2133,8 +2142,15 @@ export class NoticeArchiveService {
       proposer?: string;
       startDate?: Date;
       endDate?: Date;
+      consultationStatus?: ConsultationKind;
     },
   ): void {
+    if (params.consultationStatus) {
+      qb.andWhere(`${consultationKindSql()} = :consultationStatus`, {
+        consultationStatus: params.consultationStatus,
+        consultationToday: getConsultationToday(),
+      });
+    }
     const search = (params.search || '').trim();
     const proposer = (params.proposer || '').trim();
 
@@ -2251,6 +2267,7 @@ export class NoticeArchiveService {
 
   private async queryArchiveNoticeNumsByIsDoneFilter(params: {
     isDone: boolean;
+    consultationStatus?: ConsultationKind;
     search?: string;
     proposer?: string;
     startDate?: Date;
@@ -2282,7 +2299,8 @@ export class NoticeArchiveService {
       params.search?.trim() ||
       params.proposer?.trim() ||
       params.startDate ||
-      params.endDate,
+      params.endDate ||
+      params.consultationStatus,
     );
     const total =
       params.knownTotal !== undefined
@@ -2322,6 +2340,7 @@ export class NoticeArchiveService {
         `${alias}.committee`,
         `${alias}.assemblyLink`,
         `${alias}.contentId`,
+        `${alias}.contentNoticePeriod`,
         `${alias}.attachmentPdfFile`,
         `${alias}.attachmentHwpFile`,
         `${alias}.lifecycleStatus`,
@@ -2393,6 +2412,7 @@ export class NoticeArchiveService {
           'proposerCategory',
           'committee',
           'contentId',
+          'noticePeriod',
           ...(includeProposalReason ? ['proposalReason'] : []),
           'lifecycleStatus',
           'sourceDeletedAt',
@@ -2417,6 +2437,11 @@ export class NoticeArchiveService {
 
       if (fields.has('contentId')) {
         row.contentId = this.normalizeStableId(fields.get('contentId'));
+      }
+      if (fields.has('noticePeriod')) {
+        const period = fields.get('noticePeriod') ?? null;
+        if ('noticeNum' in row) row.contentNoticePeriod = period;
+        else row.noticePeriod = period;
       }
       if (fields.has('proposalReason')) {
         const proposalReason = canonicalizeProposalReason(
@@ -2466,6 +2491,7 @@ export class NoticeArchiveService {
     if (query.isDone !== undefined && this.summaryStateRepository) {
       const paged = await this.queryArchiveNoticeNumsByIsDoneFilter({
         isDone: query.isDone,
+        consultationStatus: query.consultationStatus,
         search,
         proposer: query.proposer,
         startDate: query.startDate,
@@ -2492,6 +2518,7 @@ export class NoticeArchiveService {
       const baseQb = this.createArchiveNoticeItemQueryBuilder('archive');
       this.applyArchiveSearchFilters(baseQb, {
         search,
+        consultationStatus: query.consultationStatus,
         proposer: query.proposer,
         startDate: query.startDate,
         endDate: query.endDate,
@@ -2571,6 +2598,7 @@ export class NoticeArchiveService {
     startDate?: Date;
     endDate?: Date;
     isDone?: boolean;
+    consultationStatus?: ConsultationKind;
   }): Promise<ReturnType<typeof selectLegalIdentities>> {
     const prefix = legalLookupPrefix(params.query);
     if (!prefix) return { noticeNums: [] };
@@ -2621,6 +2649,7 @@ export class NoticeArchiveService {
     startDate?: Date;
     endDate?: Date;
     isDone?: boolean;
+    consultationStatus?: ConsultationKind;
     offset: number;
     limit: number;
   }): Promise<{ items: ArchiveNoticeItem[]; matchingNoticeNums: number[] }> {
@@ -2641,6 +2670,7 @@ export class NoticeArchiveService {
 
     this.applyArchiveSearchFilters(qb, {
       proposer: params.proposer,
+      consultationStatus: params.consultationStatus,
       startDate: params.startDate,
       endDate: params.endDate,
     });
@@ -2731,6 +2761,7 @@ export class NoticeArchiveService {
     const nonDoneBaseQb = this.createArchiveNoticeItemQueryBuilder('archive');
     this.applyArchiveSearchFilters(nonDoneBaseQb, {
       search,
+      consultationStatus: query.consultationStatus,
       proposer: query.proposer,
       startDate: query.startDate,
       endDate: query.endDate,
@@ -2743,6 +2774,7 @@ export class NoticeArchiveService {
       // Select this filtered page exactly once, with or without a known count.
       const paged = await this.queryArchiveNoticeNumsByIsDoneFilter({
         isDone: query.isDone,
+        consultationStatus: query.consultationStatus,
         search,
         proposer: query.proposer,
         startDate: query.startDate,

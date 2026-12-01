@@ -281,6 +281,7 @@ export async function getRecentNoticesForCache(
       'archive.committee AS committee',
       'archive.assemblyLink AS assemblyLink',
       'archive.contentId AS contentId',
+      'archive.contentNoticePeriod AS contentNoticePeriod',
       'archive.proposalReason AS proposalReason',
       'archive.attachmentPdfFile AS attachmentPdfFile',
       'archive.attachmentHwpFile AS attachmentHwpFile',
@@ -295,6 +296,7 @@ export async function getRecentNoticesForCache(
       committee: string;
       assemblyLink: string;
       contentId: string | null;
+      contentNoticePeriod: string | null;
       proposalReason: string | null;
       attachmentPdfFile: string | null;
       attachmentHwpFile: string | null;
@@ -308,6 +310,7 @@ export async function getRecentNoticesForCache(
       committee: row.committee,
       assemblyLink: row.assemblyLink,
       contentId: row.contentId,
+      contentNoticePeriod: row.contentNoticePeriod,
       proposalReason: row.proposalReason ?? '',
       attachmentPdfFile: row.attachmentPdfFile ?? '',
       attachmentHwpFile: row.attachmentHwpFile ?? '',

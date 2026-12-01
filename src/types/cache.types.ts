@@ -15,6 +15,7 @@ type CachedBaseNotice = Omit<ITableData, 'numComments'>;
 export interface CachedNotice extends CachedBaseNotice {
   /** Persisted notice-period completion state, independent of source lifecycle. */
   isDone?: boolean;
+  noticePeriod?: string | null;
   aiSummary?: string | null;
   aiSummaryStatus?: AISummaryStatus;
   /**

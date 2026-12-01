@@ -75,6 +75,37 @@ const makeArchiveItem = (num: number, subject: string) => ({
 });
 
 describe('NoticesQueryService', () => {
+  it('filters cache-only and digest items before calculating totals', async () => {
+    const before = { ...makeCachedNotice(1, 'Fixture'), isDone: false };
+    const ended = { ...makeCachedNotice(2, 'Fixture'), isDone: true };
+    const { service, noticeArchiveService } = createService({
+      cachedNotices: [before, ended],
+    });
+    const filtered = await service.getArchivedNotices({
+      page: 1,
+      limit: 20,
+      consultationStatus: 'ended',
+    });
+    expect(filtered.items.map((item) => item.num)).toEqual([2]);
+    expect(filtered.total).toBe(1);
+    expect(noticeArchiveService.getArchiveNoticesByOffset).toHaveBeenCalledWith(
+      expect.objectContaining({ consultationStatus: 'ended' }),
+    );
+    const digest = await service.getArchivedNotices({
+      page: 1,
+      limit: 20,
+      noticeNums: '1,2',
+      consultationStatus: 'pre_notice',
+    });
+    expect(digest.items.map((item) => item.num)).toEqual([1]);
+    expect(digest.total).toBe(1);
+    const matches = await service.getCacheOnlySearchMatches({
+      search: 'Fixture',
+      consultationStatus: 'ended',
+    });
+    expect(matches.map((item) => item.num)).toEqual([2]);
+  });
+
   describe('getArchivedNotices', () => {
     it('returns empty results when no notices exist', async () => {
       const { service } = createService();

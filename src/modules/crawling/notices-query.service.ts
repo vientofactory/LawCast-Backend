@@ -14,6 +14,11 @@ import {
   extractProposerFromSubject,
 } from '../../utils/proposer.utils';
 
+import {
+  classifyConsultation,
+  type ConsultationKind,
+} from '../../utils/consultation-kind';
+
 interface ArchivedNoticesQuery {
   page: number;
   limit: number;
@@ -23,6 +28,7 @@ interface ArchivedNoticesQuery {
   endDate?: string;
   sortOrder?: 'asc' | 'desc';
   isDone?: boolean;
+  consultationStatus?: ConsultationKind;
   noticeNums?: string;
 }
 
@@ -43,6 +49,7 @@ export class NoticesQueryService {
     endDate,
     sortOrder,
     isDone,
+    consultationStatus,
     noticeNums,
   }: ArchivedNoticesQuery) {
     const safePage = Math.max(APP_CONSTANTS.API.PAGINATION.MIN_PAGE, page);
@@ -69,6 +76,7 @@ export class NoticesQueryService {
         sortOrder: normalizedSortOrder,
         noticeNums: parsedNoticeNums,
         cachedNotices,
+        consultationStatus,
       });
 
       return {
@@ -114,6 +122,11 @@ export class NoticesQueryService {
         return !existingArchivedNums.has(normalizedNum);
       })
       .map((notice) => this.mapCachedNoticeToListItem(notice))
+      .filter(
+        (notice) =>
+          !consultationStatus ||
+          classifyConsultation(notice) === consultationStatus,
+      )
       .sort((a, b) =>
         this.compareNoticeNums(a.num, b.num, normalizedSortOrder),
       );
@@ -128,6 +141,7 @@ export class NoticesQueryService {
         endDate: parsedDateRange.endDate,
         sortOrder: normalizedSortOrder,
         isDone,
+        consultationStatus,
       });
 
     const cacheInsertionEntries = this.buildCacheInsertionEntries({
@@ -171,6 +185,7 @@ export class NoticesQueryService {
         endDate: parsedDateRange.endDate,
         sortOrder: normalizedSortOrder,
         isDone,
+        consultationStatus,
         knownTotal: archiveFilteredTotal.total,
       });
 
@@ -229,6 +244,7 @@ export class NoticesQueryService {
     search?: string;
     proposer?: string;
     noticeNum?: number;
+    consultationStatus?: ConsultationKind;
   }): Promise<ReturnType<NoticesQueryService['mapCachedNoticeToListItem']>[]> {
     const search = (params.search || '').trim();
     const proposer = (params.proposer || '').trim();
@@ -262,6 +278,11 @@ export class NoticesQueryService {
         return !existingArchivedNums.has(normalizedNum);
       })
       .map((notice) => this.mapCachedNoticeToListItem(notice))
+      .filter(
+        (notice) =>
+          !params.consultationStatus ||
+          classifyConsultation(notice) === params.consultationStatus,
+      )
       .sort((a, b) => b.num - a.num);
   }
 
@@ -273,6 +294,8 @@ export class NoticesQueryService {
       committee: notice.committee,
       link: notice.link,
       contentId: notice.contentId ?? null,
+      isDone: notice.isDone ?? false,
+      noticePeriod: notice.noticePeriod ?? null,
       aiSummary: notice.aiSummary ?? null,
       aiSummaryStatus: notice.aiSummaryStatus ?? 'not_requested',
       attachments: {
@@ -404,6 +427,7 @@ export class NoticesQueryService {
     sortOrder: 'asc' | 'desc';
     noticeNums: number[];
     cachedNotices: CachedNotice[];
+    consultationStatus?: ConsultationKind;
   }): Promise<{
     items: ReturnType<NoticesQueryService['mapCachedNoticeToListItem']>[];
     page: number;
@@ -456,9 +480,14 @@ export class NoticesQueryService {
         > => item !== null,
       );
 
-    const total = mergedItems.length;
+    const filteredItems = mergedItems.filter(
+      (item) =>
+        !params.consultationStatus ||
+        classifyConsultation(item) === params.consultationStatus,
+    );
+    const total = filteredItems.length;
     const skip = (params.page - 1) * params.limit;
-    const items = mergedItems.slice(skip, skip + params.limit);
+    const items = filteredItems.slice(skip, skip + params.limit);
 
     return {
       items,

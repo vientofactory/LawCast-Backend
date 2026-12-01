@@ -846,6 +846,55 @@ describe('HTTP-Batch Processing Isolation', () => {
       expect(queryService.getArchivedNotices).not.toHaveBeenCalled();
     });
 
+    it.each(['keyword', 'semantic'])(
+      'forwards consultationStatus on the %s path',
+      async (mode) => {
+        const target =
+          mode === 'semantic'
+            ? module.get<NoticesHybridSearchService>(NoticesHybridSearchService)
+                .search
+            : module.get<NoticesQueryService>(NoticesQueryService)
+                .getArchivedNotices;
+        (target as jest.Mock).mockResolvedValue({ items: [] });
+        await controller.getArchivedNotices(
+          request,
+          1,
+          20,
+          'Fixture',
+          undefined,
+          undefined,
+          undefined,
+          'desc',
+          undefined,
+          undefined,
+          mode,
+          'ended',
+        );
+        expect(target).toHaveBeenCalledWith(
+          expect.objectContaining({ consultationStatus: 'ended' }),
+        );
+      },
+    );
+
+    it('rejects unsupported consultation status values', async () => {
+      await expect(
+        controller.getArchivedNotices(
+          request,
+          1,
+          20,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          'keyword',
+          'invalid',
+        ),
+      ).rejects.toThrow('Invalid consultationStatus');
+    });
+
     it('keeps the keyword path when searchMode is absent or keyword', async () => {
       const hybrid = module.get<NoticesHybridSearchService>(
         NoticesHybridSearchService,

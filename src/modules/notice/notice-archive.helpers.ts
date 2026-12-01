@@ -25,6 +25,7 @@ export const NOTICE_ITEM_SELECT = {
   committee: true,
   assemblyLink: true,
   contentId: true,
+  contentNoticePeriod: true,
   attachmentPdfFile: true,
   attachmentHwpFile: true,
   lifecycleStatus: true,
@@ -43,6 +44,7 @@ export function mapArchiveEntityToNoticeItem(
     link: row.assemblyLink,
     contentId: row.contentId,
     isDone: row.isDone ?? false,
+    noticePeriod: row.contentNoticePeriod,
     aiSummary: row.aiSummary,
     aiSummaryStatus: (row.aiSummaryStatus ||
       AI_SUMMARY_STATUS.NOT_REQUESTED) as AISummaryStatus,
@@ -109,7 +111,8 @@ export function mapArchiveEntityToCachedNotice(
     | 'attachmentHwpFile'
     | 'aiSummary'
     | 'aiSummaryStatus'
-  >,
+  > &
+    Partial<Pick<NoticeArchive, 'contentNoticePeriod' | 'isDone'>>,
   fallbackStatus: AISummaryStatus,
 ): CachedNotice {
   return {
@@ -120,6 +123,8 @@ export function mapArchiveEntityToCachedNotice(
     link: row.assemblyLink,
     contentId: row.contentId,
     proposalReason: row.proposalReason || null,
+    noticePeriod: row.contentNoticePeriod ?? null,
+    ...(row.isDone === undefined ? {} : { isDone: row.isDone }),
     attachments: {
       pdfFile: row.attachmentPdfFile ?? '',
       hwpFile: row.attachmentHwpFile ?? '',
