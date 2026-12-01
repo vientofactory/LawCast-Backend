@@ -51,7 +51,7 @@ export class WebPushSubscriptionService {
           previous.endpoint.trim() === endpoint
         ) {
           throw new ConflictException(
-            '새 웹 푸시 구독을 확인하지 못했습니다. 다시 시도해주세요.',
+            '새 웹 푸시 구독을 확인하지 못했습니다. 다시 시도해 주세요.',
           );
         }
         if (input.noticeNotificationsEnabled === true) {
@@ -86,7 +86,7 @@ export class WebPushSubscriptionService {
         existing.endpoint === endpoint
       ) {
         throw new ConflictException(
-          '기존 무효 구독을 확인하지 못했습니다. 설정을 다시 확인해주세요.',
+          '기존 무효 구독을 확인하지 못했습니다. 설정을 다시 확인해 주세요.',
         );
       }
       // One conditional SQL update preserves bindings and rejects competing renewals.
@@ -108,7 +108,7 @@ export class WebPushSubscriptionService {
       );
       if (result.affected !== 1) {
         throw new ConflictException(
-          '웹 푸시 구독 상태가 변경되었습니다. 다시 시도해주세요.',
+          '웹 푸시 구독 상태가 변경되었습니다. 다시 시도해 주세요.',
         );
       }
       return repository.findOneByOrFail({ id: existing.id });
@@ -121,7 +121,7 @@ export class WebPushSubscriptionService {
     if (existing) {
       if (!existing.isActive) {
         throw new ConflictException(
-          '만료된 웹 푸시 구독입니다. 브라우저 구독을 갱신해주세요.',
+          '만료된 웹 푸시 구독입니다. 브라우저 구독을 갱신해 주세요.',
         );
       }
       const result = await this.subscriptionRepository.update(
@@ -139,7 +139,7 @@ export class WebPushSubscriptionService {
       );
       if (result.affected !== 1) {
         throw new ConflictException(
-          '웹 푸시 구독 상태가 변경되었습니다. 다시 시도해주세요.',
+          '웹 푸시 구독 상태가 변경되었습니다. 다시 시도해 주세요.',
         );
       }
       return this.subscriptionRepository.findOneByOrFail({ id: existing.id });
@@ -230,7 +230,7 @@ export class WebPushSubscriptionService {
       });
       if (subscription && !subscription.isActive) {
         throw new ConflictException(
-          '만료된 웹 푸시 구독입니다. 브라우저 구독을 갱신해주세요.',
+          '만료된 웹 푸시 구독입니다. 브라우저 구독을 갱신해 주세요.',
         );
       }
     }

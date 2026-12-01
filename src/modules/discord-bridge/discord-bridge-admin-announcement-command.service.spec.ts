@@ -316,7 +316,7 @@ describe('DiscordBridgeAdminAnnouncementCommandService', () => {
       expect(modal.deferUpdate).toHaveBeenCalledTimes(1);
       expect(modal.editReply).toHaveBeenCalledWith(
         expect.objectContaining({
-          content: '⛔ 확인 키워드가 일치하지 않습니다. SEND 를 입력해 주세요.',
+          content: '⛔ 확인 키워드가 일치하지 않습니다. SEND를 입력해 주세요.',
         }),
       );
       const components = modal.editReply.mock.calls[0][0].components;
@@ -344,7 +344,7 @@ describe('DiscordBridgeAdminAnnouncementCommandService', () => {
       expect(modal.editReply).toHaveBeenCalledTimes(1);
       const replyArgs = modal.editReply.mock.calls[0][0];
       expect(replyArgs.content).toContain(
-        '확인 키워드 SEND 입력 후 최종 전송 버튼을 눌러주세요.',
+        '확인 키워드 SEND를 입력한 뒤 최종 전송 버튼을 눌러 주세요.',
       );
       expect(replyArgs.embeds[0].data.title).toBe('⚠️ 관리자 공지 전송 요약');
       expect(replyArgs.embeds[0].data.fields[3].value).toBe('시스템 점검 안내');

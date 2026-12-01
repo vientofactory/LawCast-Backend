@@ -150,8 +150,8 @@ export class DiscussionsService {
       authorIpMasked: comment.authorIpMasked,
       content: comment.isDeleted
         ? comment.deletedBy === DiscussionCommentDeletedBy.ADMIN
-          ? '관리자에 의해 삭제된 의견입니다.'
-          : '작성자에 의해 삭제된 의견입니다.'
+          ? '관리자가 삭제한 의견입니다.'
+          : '작성자가 삭제한 의견입니다.'
         : comment.content,
       isDeleted: Boolean(comment.isDeleted),
       isEdited: Boolean(comment.isEdited),
@@ -405,7 +405,7 @@ export class DiscussionsService {
 
       if (thread.isLocked) {
         throw new BadRequestException(
-          '관리자에 의해 잠긴 토론에는 새 의견을 작성할 수 없습니다.',
+          '관리자가 잠근 토론에는 새 의견을 작성할 수 없습니다.',
         );
       }
 
@@ -508,7 +508,7 @@ export class DiscussionsService {
       });
       if (thread?.isLocked) {
         throw new BadRequestException(
-          '관리자에 의해 잠긴 토론의 의견은 수정할 수 없습니다.',
+          '관리자가 잠근 토론의 의견은 수정할 수 없습니다.',
         );
       }
       if (thread?.status === DiscussionThreadStatus.CLOSED) {
@@ -572,7 +572,7 @@ export class DiscussionsService {
       });
       if (thread?.isLocked) {
         throw new BadRequestException(
-          '관리자에 의해 잠긴 토론의 의견은 삭제할 수 없습니다.',
+          '관리자가 잠근 토론의 의견은 삭제할 수 없습니다.',
         );
       }
       if (thread?.status === DiscussionThreadStatus.CLOSED) {
@@ -605,7 +605,7 @@ export class DiscussionsService {
 
       if (thread.isLocked) {
         throw new BadRequestException(
-          '관리자에 의해 잠긴 토론은 상태를 변경할 수 없습니다.',
+          '관리자가 잠근 토론은 상태를 변경할 수 없습니다.',
         );
       }
 
@@ -746,10 +746,10 @@ export class DiscussionsService {
       const willAlsoClose =
         locked && thread.status !== DiscussionThreadStatus.CLOSED;
       const message = willAlsoClose
-        ? '관리자에 의해 토론이 잠기고 닫혔습니다.'
+        ? '관리자가 토론을 잠그고 닫았습니다.'
         : locked
-          ? '관리자에 의해 토론이 잠겼습니다.'
-          : '관리자에 의해 토론 잠금이 해제되었습니다.';
+          ? '관리자가 토론을 잠갔습니다.'
+          : '관리자가 토론 잠금을 해제했습니다.';
 
       const systemComment = manager.create(
         DiscussionComment,

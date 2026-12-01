@@ -588,7 +588,9 @@ export class DiscordBridgeService implements OnModuleInit, OnModuleDestroy {
     return new EmbedBuilder()
       .setColor(0x10b981)
       .setTitle(this.DB_MIRROR_ANNOUNCEMENT_TITLE)
-      .setDescription('최신 법률안 스냅샷/변경기록 DB 덤프 링크입니다.')
+      .setDescription(
+        '최신 법률안 스냅샷과 변경 기록을 담은 DB 덤프 링크입니다.',
+      )
       .addFields(
         {
           name: 'Latest Dump Link',

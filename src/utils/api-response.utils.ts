@@ -47,7 +47,7 @@ export class ApiResponseUtils {
     error?: Error | null;
   }): ApiResponse {
     const message = testResult.success
-      ? '웹훅이 성공적으로 등록되고 테스트되었습니다'
+      ? '웹훅이 등록되고 테스트되었습니다'
       : '웹훅은 등록되었지만 테스트에 실패했습니다 (일시적 오류)';
 
     const normalizedTestResult = {
@@ -116,7 +116,7 @@ export class ApiResponseUtils {
   static createPoWFailedException(): BadRequestException {
     return new BadRequestException({
       success: false,
-      message: '작업증명 검증에 실패했습니다. 잠시 후 다시 시도해주세요.',
+      message: '작업증명 검증에 실패했습니다. 잠시 후 다시 시도해 주세요.',
     });
   }
 
@@ -160,9 +160,9 @@ export class ApiResponseUtils {
     } else if (errorType === 'FORBIDDEN') {
       detailedMessage = '웹훅 사용이 차단되었습니다.';
     } else if (errorType === 'RATE_LIMITED') {
-      detailedMessage = '요청이 제한되었습니다. 잠시 후 다시 시도해주세요.';
+      detailedMessage = '요청이 제한되었습니다. 잠시 후 다시 시도해 주세요.';
     } else if (errorType === 'NETWORK_ERROR') {
-      detailedMessage = '네트워크 오류가 발생했습니다. 연결을 확인해주세요.';
+      detailedMessage = '네트워크 오류가 발생했습니다. 연결을 확인해 주세요.';
     }
 
     const details = this.isProduction() ? undefined : errorMessage;

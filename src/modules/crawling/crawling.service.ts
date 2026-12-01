@@ -252,7 +252,7 @@ export class CrawlingService {
         `Failed to fetch original content for notice ${noticeNum}: ${message}`,
       );
       throw new ServiceUnavailableException(
-        '원문 조회 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.',
+        '원문 조회 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
       );
     }
   }
