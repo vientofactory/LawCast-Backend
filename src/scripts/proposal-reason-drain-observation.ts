@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Database } from 'sqlite3';
+import Database from 'better-sqlite3';
 import { APP_CONSTANTS } from '../config/app.config';
 
 /**
@@ -526,19 +526,15 @@ const POOL_JOINS_SQL = `
 function openReadOnly(databasePath: string): Database {
   // A read-only handle never blocks the running app's WAL writes, and keeps the
   // reporter incapable of changing what it measures.
-  return new Database(databasePath, 2 /* sqlite3.OPEN_READONLY */);
+  return new Database(databasePath, { readonly: true, fileMustExist: true });
 }
 
-function all<T>(
+async function all<T>(
   db: Database,
   sql: string,
-  params: unknown[] = [],
+  params: Array<string | number | bigint | Buffer | null> = [],
 ): Promise<T[]> {
-  return new Promise((resolve, reject) => {
-    db.all(sql, params, (error, rows: T[]) =>
-      error ? reject(error) : resolve(rows),
-    );
-  });
+  return db.prepare(sql).all(...params) as T[];
 }
 
 export async function collectDbFacts(
@@ -694,7 +690,7 @@ export async function collectDbFacts(
       stuckRows,
     };
   } finally {
-    await new Promise<void>((resolve) => db.close(() => resolve()));
+    db.close();
   }
 }
 

@@ -13,7 +13,6 @@ describe('Dependency install policy', () => {
 
     for (const name of [
       '@parcel/watcher',
-      'sqlite3',
       'better-sqlite3',
       'puppeteer',
       'protobufjs',

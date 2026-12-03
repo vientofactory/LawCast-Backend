@@ -1,5 +1,11 @@
 import childProcess from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -32,6 +38,22 @@ const passed = (): Report => ({
 });
 
 describe('Backend CI policy', () => {
+  it('revalidates publication metadata after edits and draft promotion', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const activities = workflow
+      .match(/pull_request:\s*\n(?:[^\n]*\n)*? {4}types: \[([^\]]+)\]/)?.[1]
+      .split(',')
+      .map((activity) => activity.trim());
+    expect(activities).toEqual(
+      expect.arrayContaining([
+        'opened',
+        'edited',
+        'synchronize',
+        'reopened',
+        'ready_for_review',
+      ]),
+    );
+  });
   it('classifies every existing integration file exactly once', () => {
     expect(() => assertClassification(discover('src'))).not.toThrow();
     expect(() =>

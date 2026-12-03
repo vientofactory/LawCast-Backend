@@ -71,7 +71,6 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sharp": "^0.35.5",
-    "sqlite3": "^6.0.1",
     "typeorm": "^1.1.2",
     "web-push": "^4.0.0"
   },
@@ -107,18 +106,15 @@
   },
   "overrides": {
     "js-yaml": "^5.5.0",
-    "glob": "^14.0.4",
-    "node-gyp": "^13.0.0",
-    "tar": "^7.5.9",
+    "glob": "^14.0.7",
     "babel-plugin-istanbul": "^8.0.0",
     "multer": "2.5.0",
     "@puppeteer/browsers": "^3.2.2",
-    "minimatch": "^11.0.5",
+    "minimatch": "^11.0.10",
     "deepmerge": "$deepmerge"
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,
-    "sqlite3@6.0.1": true,
     "unrs-resolver@1.12.2": true,
     "better-sqlite3@12.11.1": true,
     "puppeteer@25.19.0": true,
