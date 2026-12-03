@@ -256,7 +256,10 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
   itIfBrowser(
     'captures and stores a real browser screenshot in the same upsert as the snapshot',
     async () => {
-      const notice = makeNotice(900001, baseUrl);
+      const notice = makeNotice(
+        APP_CONSTANTS.ARCHIVE_SYNC.BACKFILL_MIN_NOTICE_NUM + 1,
+        baseUrl,
+      );
 
       const saved = await service.archiveNotices([notice]);
       expect(saved).toBe(1);
@@ -319,7 +322,10 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
   itIfBrowser(
     'records the failure when the real browser navigation fails',
     async () => {
-      const notice = makeNotice(900002, baseUrl);
+      const notice = makeNotice(
+        APP_CONSTANTS.ARCHIVE_SYNC.BACKFILL_MIN_NOTICE_NUM + 2,
+        baseUrl,
+      );
       // Closed port: the browser attempt is refused, so this exercises the
       // real net::ERR_CONNECTION_REFUSED path rather than a stub.
       setPalDomain(await closedLoopbackUrl());

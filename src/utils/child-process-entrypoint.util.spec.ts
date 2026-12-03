@@ -87,8 +87,12 @@ describe('isolated child entrypoints and common tooling', () => {
       await readFile(path.join(root, 'package.json'), 'utf8'),
     );
     expect(scripts.format).toBe('prettier --write "src/**/*.ts"');
-    expect(scripts.lint).toBe('eslint "{src,apps,libs}/**/*.ts" --fix');
-    expect(scripts.check).toBe('tsc --noEmit && npm run check:native');
+    expect(scripts.lint).toBe(
+      'eslint "{src,apps,libs}/**/*.ts" "scripts/*.ts" --fix',
+    );
+    expect(scripts.check).toBe(
+      'tsc --noEmit && npm run check:native && npm run check:ci',
+    );
     expect(scripts.build).toBe('npm run check && nest build');
     expect(
       Object.keys(scripts).filter((name) => name.endsWith(':dump-child')),

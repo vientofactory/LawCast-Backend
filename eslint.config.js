@@ -71,4 +71,8 @@ module.exports = [
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  {
+    files: ['scripts/*.ts'],
+    languageOptions: { parserOptions: { project: 'tsconfig.scripts.json' } },
+  },
 ];
