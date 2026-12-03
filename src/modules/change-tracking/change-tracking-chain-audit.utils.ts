@@ -7,6 +7,7 @@ import { NoticeChangeDetail } from './notice-change-detail.entity';
 import { type NoticeChangeSource } from './notice-change-source.enum';
 import {
   canonicalStringify,
+  coerceTrackedSnapshotValue,
   canonicalizeChangeSnapshotForSource,
   getTrackedFieldsForChangeEvent,
   sha256Hex,
@@ -544,34 +545,13 @@ function applyDetailsToTrackedState(
   const nextState = { ...previousState };
 
   for (const detail of details) {
-    nextState[detail.fieldPath] = coerceTrackedFieldValue(
+    nextState[detail.fieldPath] = coerceTrackedSnapshotValue(
       detail.fieldPath,
       detail.afterValue,
     );
   }
 
   return nextState;
-}
-
-function coerceTrackedFieldValue(
-  fieldPath: string,
-  value: string | null,
-): unknown {
-  if (value === null) {
-    return null;
-  }
-
-  if (fieldPath === 'num') {
-    const parsed = Number.parseInt(value, 10);
-    return Number.isFinite(parsed) ? parsed : value;
-  }
-
-  if (fieldPath === 'isDone') {
-    if (value === 'true') return true;
-    if (value === 'false') return false;
-  }
-
-  return value;
 }
 
 function computeCheckpointRootHash(reports: ChainVerificationReport[]): string {

@@ -1,16 +1,7 @@
-import {
-  legalLookupPrefix,
-  selectLegalIdentities,
-} from './utils/legal-search-identity.util';
-import {
-  setImmediate as yieldToEventLoop,
-  setTimeout as yieldAfterMetadataWrite,
-} from 'node:timers/promises';
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { NoticeArchiveArtifactCandidateReader } from './notice-archive-artifact-candidate.reader';
+import { NoticeArchiveReader } from './notice-archive.reader';
+import { setTimeout as yieldAfterMetadataWrite } from 'node:timers/promises';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   In,
@@ -19,10 +10,8 @@ import {
   MoreThanOrEqual,
   Raw,
   Or,
-  SelectQueryBuilder,
   type FindOptionsWhere,
   Repository,
-  Brackets,
 } from 'typeorm';
 import {
   type AISummaryStatus,
@@ -42,14 +31,7 @@ import {
   type ArchiveIntegrityStatus,
 } from './notice-archive-integrity-state.entity';
 import { NoticeArchiveSnapshotState } from './notice-archive-summary-state.entity';
-import {
-  NOTICE_ITEM_SELECT,
-  computeSha256,
-  mapArchiveEntityToCachedNotice,
-  mapArchiveEntityToNoticeItem,
-  normalizeSortOrder,
-  parseOptionalDate,
-} from './notice-archive.helpers';
+import { computeSha256, parseOptionalDate } from './notice-archive.helpers';
 import { NoticeArchiveArtifactSupport } from './utils/notice-archive-artifact-support';
 import {
   countByNoticeNumComparison,
@@ -74,6 +56,7 @@ import {
 import {
   DEFAULT_TRACKED_FIELDS,
   canonicalizeChangeSnapshotForSource,
+  coerceTrackedSnapshotValue,
 } from '../change-tracking/change-tracking-diff.utils';
 import { NoticeChangeSource } from '../change-tracking/notice-change-source.enum';
 import { DiscordBridgeService } from '../discord-bridge/discord-bridge.service';
@@ -93,13 +76,9 @@ import {
   recoverCompetentAuthorityName,
   recoverOptionalCompetentAuthorityName,
 } from '../crawling/utils/competent-authority-autocomplete.utils';
-import { extractProposerName } from '../../utils/proposer.utils';
 
-import {
-  type ConsultationKind,
-  getConsultationToday,
-} from '../../utils/consultation-kind';
-import { consultationKindSql } from '../../utils/consultation-sql';
+import { type ConsultationKind } from '../../utils/consultation-kind';
+import { NoticeArchiveSummaryBackfillReader } from './notice-archive-summary-backfill.reader';
 
 export interface ArchiveListQuery {
   page: number;
@@ -282,47 +261,10 @@ export class NoticeArchiveService {
   private readonly logger = LoggerUtils.getContextLogger(
     NoticeArchiveService.name,
   );
+  private readonly summaryBackfillReader: NoticeArchiveSummaryBackfillReader;
+  private readonly artifactCandidateReader: NoticeArchiveArtifactCandidateReader;
+  private readonly archiveReader: NoticeArchiveReader;
   private readonly artifactSupport: NoticeArchiveArtifactSupport;
-  private readonly revisionTrackedFieldPaths = [
-    ...DEFAULT_TRACKED_FIELDS,
-    // Accept legacy/alias field keys emitted across NSM -> PAL transition paths.
-    'contentBillNumber',
-    'contentProposer',
-    'contentProposalDate',
-    'contentReferralDate',
-    'contentNoticePeriod',
-    'contentProposalSession',
-  ] as const;
-
-  /**
-   * Chain-head fields the default detail response overlays on top of the
-   * immutable snapshot, beyond the list-item subset applied by
-   * `applyCurrentOverlayFromDiffchain`.
-   *
-   * The revision-aware path (`applyRevisionOverlay`) serves every tracked
-   * field at `?rev=headRev`, but the default response carried only the
-   * list-item subset - so a repair that filled the bill number, proposer,
-   * proposal date or proposal session stayed invisible in the UI while
-   * `revision.resolvedRev` already pointed at the chain head. `isDone` is
-   * deliberately absent: it lives in the summary-state table, mirroring the
-   * excluded field of the revision-aware path.
-   */
-  private readonly detailChainHeadFieldPaths = [
-    'billNumber',
-    'contentBillNumber',
-    'proposer',
-    'contentProposer',
-    'proposalDate',
-    'contentProposalDate',
-    'contentCommittee',
-    'referralDate',
-    'contentReferralDate',
-    'noticePeriod',
-    'contentNoticePeriod',
-    'proposalSession',
-    'contentProposalSession',
-  ] as const;
-
   constructor(
     @InjectRepository(NoticeArchive)
     private readonly archiveRepository: Repository<NoticeArchive>,
@@ -335,11 +277,28 @@ export class NoticeArchiveService {
     @InjectRepository(NoticeArchiveIntegrityState)
     private readonly integrityStateRepository: Repository<NoticeArchiveIntegrityState>,
   ) {
+    this.summaryBackfillReader = new NoticeArchiveSummaryBackfillReader(
+      this.archiveRepository,
+      this.summaryStateRepository,
+      this.changeTrackingService,
+      this.logger,
+    );
     this.artifactSupport = new NoticeArchiveArtifactSupport(
       this.archiveRepository,
       this.integrityCheckRepository,
       this.integrityStateRepository,
       this.summaryStateRepository,
+    );
+    this.artifactCandidateReader = new NoticeArchiveArtifactCandidateReader(
+      this.archiveRepository,
+      this.changeTrackingService,
+    );
+    this.archiveReader = new NoticeArchiveReader(
+      this.archiveRepository,
+      this.summaryStateRepository,
+      this.changeTrackingService,
+      this.artifactSupport,
+      this.logger,
     );
   }
 
@@ -1754,7 +1713,7 @@ export class NoticeArchiveService {
    * naturally drop out of subsequent calls.
    */
   async getPendingSummaryPage(take: number): Promise<CachedNotice[]> {
-    const pending = await this.collectSummaryBackfillCandidates(
+    const pending = await this.summaryBackfillReader.collectCandidates(
       AI_SUMMARY_STATUS.NOT_REQUESTED,
       0,
       take,
@@ -1764,7 +1723,7 @@ export class NoticeArchiveService {
       return pending;
     }
 
-    return this.collectSummaryBackfillCandidates(
+    return this.summaryBackfillReader.collectCandidates(
       AI_SUMMARY_STATUS.NOT_SUPPORTED,
       0,
       take,
@@ -1784,7 +1743,7 @@ export class NoticeArchiveService {
     skip: number,
     take: number,
   ): Promise<CachedNotice[]> {
-    return this.collectSummaryBackfillCandidates(
+    return this.summaryBackfillReader.collectCandidates(
       AI_SUMMARY_STATUS.NOT_REQUESTED,
       skip,
       take,
@@ -1814,7 +1773,7 @@ export class NoticeArchiveService {
     skip: number,
     take: number,
   ): Promise<CachedNotice[]> {
-    return this.collectSummaryBackfillCandidates(
+    return this.summaryBackfillReader.collectCandidates(
       AI_SUMMARY_STATUS.NOT_SUPPORTED,
       skip,
       take,
@@ -1837,516 +1796,11 @@ export class NoticeArchiveService {
     skip: number,
     take: number,
   ): Promise<CachedNotice[]> {
-    return this.collectSummaryBackfillCandidates(
+    return this.summaryBackfillReader.collectCandidates(
       AI_SUMMARY_STATUS.UNAVAILABLE,
       skip,
       take,
     );
-  }
-
-  /**
-   * Collects up to `take` backfill candidates whose `aiSummaryStatus` is
-   * `status`, walking the result set with a cursor.
-   *
-   * The cursor advances over the **summary-state** rows (the source of truth
-   * for `aiSummaryStatus`), never over the hydrated rows. A hydrated page is
-   * legitimately shorter than its cursor page, because rows whose archive is
-   * missing or no longer `active` (`source_deleted`/`renumbered`) are dropped
-   * from the join. Reading that shorter array as end-of-data stopped the
-   * `not_supported` recovery scan for good at the first inactive row and
-   * starved every later candidate - see
-   * `agent_memories/38-summary-backfill-recovery-wedge/`.
-   *
-   * The cursor advances by exactly one page per iteration, so callers keep
-   * their `skip += batchSize` contract and a short return still means the
-   * cursor source is exhausted.
-   */
-  private async collectSummaryBackfillCandidates(
-    status: AISummaryStatus,
-    skip: number,
-    take: number,
-  ): Promise<CachedNotice[]> {
-    const pageSize = Math.max(take, 1);
-    const candidates: CachedNotice[] = [];
-    let cursor = Math.max(skip, 0);
-
-    for (;;) {
-      const page = await this.readSummaryBackfillCursorPage(
-        status,
-        cursor,
-        pageSize,
-      );
-
-      if (page.rows.length > 0) {
-        candidates.push(
-          ...(await this.resolveSummaryBackfillCandidates(page.rows)),
-        );
-      }
-
-      if (candidates.length >= pageSize || page.cursorCount < pageSize) {
-        break;
-      }
-
-      cursor += pageSize;
-      await yieldToEventLoop();
-    }
-
-    return candidates.slice(0, pageSize);
-  }
-
-  /**
-   * Reads one cursor page of summary-backfill rows.
-   *
-   * `cursorCount` is how many rows the cursor source returned (the
-   * summary-state table, or the archive table when no state repository is
-   * wired) and is the only value a caller may compare against the page size to
-   * detect the end of the scan. `rows` is the hydrated subset that still has
-   * an `active` archive row, so it can be shorter than `cursorCount`.
-   *
-   * The scan starts at the current Assembly (`BACKFILL_MIN_NOTICE_NUM`): bills
-   * archived from earlier Assemblies are historical records whose sources
-   * publish no detail page, so a summary pass over them can only re-derive
-   * `not_supported`. They are the lowest notice numbers in the table, which put
-   * them at the head of every page and spent each pass re-confirming what they
-   * already hold.
-   */
-  private async readSummaryBackfillCursorPage(
-    status: AISummaryStatus,
-    cursor: number,
-    take: number,
-  ): Promise<{ cursorCount: number; rows: CachedNotice[] }> {
-    if (!this.summaryStateRepository) {
-      const rows = await this.archiveRepository.find({
-        where: {
-          aiSummaryStatus: status,
-          noticeNum: MoreThanOrEqual(
-            APP_CONSTANTS.ARCHIVE_SYNC.BACKFILL_MIN_NOTICE_NUM,
-          ),
-        },
-        select: {
-          noticeNum: true,
-          subject: true,
-          proposerCategory: true,
-          committee: true,
-          assemblyLink: true,
-          contentId: true,
-          proposalReason: true,
-          attachmentPdfFile: true,
-          attachmentHwpFile: true,
-          aiSummary: true,
-          aiSummaryStatus: true,
-        },
-        order: { noticeNum: 'ASC' },
-        skip: cursor,
-        take,
-      });
-
-      return {
-        cursorCount: rows.length,
-        rows: rows.map((row) => mapArchiveEntityToCachedNotice(row, status)),
-      };
-    }
-
-    const summaryRows = await this.summaryStateRepository.find({
-      where: {
-        aiSummaryStatus: status,
-        noticeNum: MoreThanOrEqual(
-          APP_CONSTANTS.ARCHIVE_SYNC.BACKFILL_MIN_NOTICE_NUM,
-        ),
-      },
-      select: {
-        noticeNum: true,
-        aiSummary: true,
-        aiSummaryStatus: true,
-      },
-      order: {
-        noticeNum: 'ASC',
-      },
-      skip: cursor,
-      take,
-    });
-
-    const noticeNums = summaryRows.map((row) => row.noticeNum);
-    if (noticeNums.length === 0) {
-      return { cursorCount: 0, rows: [] };
-    }
-
-    // A lifecycle predicate makes SQLite scan all active archives for a tiny ID page.
-    // Hydrate by the unique notice-number index, then preserve the same active-only join.
-    const archives = await this.archiveRepository.find({
-      where: {
-        noticeNum: In(noticeNums),
-      },
-      select: {
-        noticeNum: true,
-        lifecycleStatus: true,
-        subject: true,
-        proposerCategory: true,
-        committee: true,
-        assemblyLink: true,
-        contentId: true,
-        proposalReason: true,
-        attachmentPdfFile: true,
-        attachmentHwpFile: true,
-      },
-    });
-
-    const archiveByNoticeNum = new Map(
-      archives
-        .filter(
-          (archive) =>
-            archive.lifecycleStatus === NOTICE_LIFECYCLE_STATUS.ACTIVE,
-        )
-        .map((archive) => [archive.noticeNum, archive] as const),
-    );
-
-    const rows = summaryRows
-      .map((summary) => {
-        const archive = archiveByNoticeNum.get(summary.noticeNum);
-        if (!archive) {
-          return null;
-        }
-
-        return mapArchiveEntityToCachedNotice(
-          {
-            noticeNum: archive.noticeNum,
-            subject: archive.subject,
-            proposerCategory: archive.proposerCategory,
-            committee: archive.committee,
-            assemblyLink: archive.assemblyLink,
-            contentId: archive.contentId,
-            proposalReason: archive.proposalReason ?? '',
-            attachmentPdfFile: archive.attachmentPdfFile ?? '',
-            attachmentHwpFile: archive.attachmentHwpFile ?? '',
-            aiSummary: summary.aiSummary,
-            aiSummaryStatus: summary.aiSummaryStatus as AISummaryStatus,
-          },
-          status,
-        );
-      })
-      .filter((row): row is CachedNotice => row !== null);
-
-    return { cursorCount: summaryRows.length, rows };
-  }
-
-  private async resolveSummaryBackfillCandidates(
-    rows: CachedNotice[],
-  ): Promise<CachedNotice[]> {
-    const passthroughRows: CachedNotice[] = [];
-    const needChainReasonRows: CachedNotice[] = [];
-
-    for (const row of rows) {
-      const snapshotProposalReason = row.proposalReason?.trim() || null;
-      if (row.contentId || snapshotProposalReason) {
-        passthroughRows.push({
-          ...row,
-          proposalReason: snapshotProposalReason,
-        });
-        continue;
-      }
-
-      needChainReasonRows.push(row);
-    }
-
-    if (needChainReasonRows.length === 0) {
-      return passthroughRows;
-    }
-
-    const latestProposalReasons = await this.getLatestProposalReasonsForNotices(
-      needChainReasonRows.map((row) => row.num),
-    );
-
-    const resolvedFromChain: CachedNotice[] = [];
-    const unresolvedRows: CachedNotice[] = [];
-    for (const row of needChainReasonRows) {
-      const latestProposalReason = latestProposalReasons.get(row.num) ?? null;
-      if (!latestProposalReason) {
-        // Keep unresolved NSM rows in the candidate set so the backfill worker
-        // can transition them to UNAVAILABLE instead of starving staging.
-        unresolvedRows.push({
-          ...row,
-          proposalReason: null,
-        });
-        continue;
-      }
-
-      resolvedFromChain.push({
-        ...row,
-        proposalReason: latestProposalReason,
-      });
-    }
-
-    return [...passthroughRows, ...resolvedFromChain, ...unresolvedRows];
-  }
-
-  private async getLatestProposalReasonsForNotices(
-    noticeNums: number[],
-  ): Promise<Map<number, string | null>> {
-    const uniqueNums = Array.from(new Set(noticeNums));
-    const result = new Map<number, string | null>();
-
-    for (const noticeNum of uniqueNums) {
-      result.set(noticeNum, null);
-    }
-
-    if (uniqueNums.length === 0 || !this.changeTrackingService) {
-      return result;
-    }
-
-    const svcCompat = this.changeTrackingService as {
-      getLatestFieldValues?: (
-        nums: number[],
-        fieldPath: string,
-      ) => Promise<Map<number, string | null>>;
-      getLatestFieldValue: (
-        num: number,
-        fieldPath: string,
-      ) => Promise<string | null>;
-    };
-
-    if (svcCompat.getLatestFieldValues) {
-      try {
-        return await svcCompat.getLatestFieldValues(
-          uniqueNums,
-          'proposalReason',
-        );
-      } catch (error) {
-        this.logger.warn(
-          `Failed to load batched proposalReason values from change chain: ${(error as Error).message}`,
-        );
-      }
-    }
-
-    await Promise.all(
-      uniqueNums.map(async (noticeNum) => {
-        try {
-          result.set(
-            noticeNum,
-            await svcCompat.getLatestFieldValue(noticeNum, 'proposalReason'),
-          );
-        } catch (error) {
-          this.logger.warn(
-            `Failed to load latest proposalReason from change chain for notice ${noticeNum}: ${(error as Error).message}`,
-          );
-        }
-      }),
-    );
-
-    return result;
-  }
-
-  private applyArchiveSearchFilters(
-    qb: SelectQueryBuilder<NoticeArchive>,
-    params: {
-      search?: string;
-      proposer?: string;
-      startDate?: Date;
-      endDate?: Date;
-      consultationStatus?: ConsultationKind;
-    },
-  ): void {
-    if (params.consultationStatus) {
-      qb.andWhere(`${consultationKindSql()} = :consultationStatus`, {
-        consultationStatus: params.consultationStatus,
-        consultationToday: getConsultationToday(),
-      });
-    }
-    const search = (params.search || '').trim();
-    const proposer = (params.proposer || '').trim();
-
-    if (params.startDate && params.endDate) {
-      const rangeStart =
-        params.startDate <= params.endDate ? params.startDate : params.endDate;
-      const rangeEnd =
-        params.startDate <= params.endDate ? params.endDate : params.startDate;
-      qb.andWhere(
-        'archive.archive_started_at BETWEEN :rangeStart AND :rangeEnd',
-        {
-          rangeStart,
-          rangeEnd,
-        },
-      );
-    } else if (params.startDate) {
-      qb.andWhere('archive.archive_started_at >= :startDate', {
-        startDate: params.startDate,
-      });
-    } else if (params.endDate) {
-      qb.andWhere('archive.archive_started_at <= :endDate', {
-        endDate: params.endDate,
-      });
-    }
-
-    if (proposer) {
-      const extractedNames = extractProposerName(proposer);
-      const namesToSearch =
-        extractedNames.length > 0 ? extractedNames : [proposer];
-      qb.andWhere(
-        new Brackets((query) => {
-          for (let i = 0; i < namesToSearch.length; i++) {
-            const paramName = `proposerSearch_${i}`;
-            const pattern = `%${namesToSearch[i]}%`;
-            if (i === 0) {
-              query.where(
-                '(archive.contentProposer LIKE :' +
-                  paramName +
-                  ' OR archive.subject LIKE :' +
-                  paramName +
-                  ')',
-                { [paramName]: pattern },
-              );
-            } else {
-              query.orWhere(
-                '(archive.contentProposer LIKE :' +
-                  paramName +
-                  ' OR archive.subject LIKE :' +
-                  paramName +
-                  ')',
-                { [paramName]: pattern },
-              );
-            }
-          }
-        }),
-      );
-    }
-
-    if (!search) {
-      return;
-    }
-
-    // proposalReason is always part of a keyword search now. Its
-    // body text is far too large for a LIKE scan, so it is matched through the
-    // FTS5 index (see the FTS migration); `subject`/`committee`/
-    // `contentProposer` keep their LIKE predicates because FTS tokenizes on
-    // word boundaries and Korean bill names are single tokens (searching
-    // "보호" must still find "상가건물 임대차보호법"). The LIKE fallback only
-    // applies when the query has no indexable term at all.
-    const ftsQuery = this.buildFtsMatchQuery(search);
-
-    qb.andWhere(
-      new Brackets((query) => {
-        query
-          .where('archive.subject LIKE :search', {
-            search: `%${search}%`,
-          })
-          .orWhere('archive.committee LIKE :search', {
-            search: `%${search}%`,
-          })
-          .orWhere('archive.contentProposer LIKE :search', {
-            search: `%${search}%`,
-          });
-
-        if (ftsQuery) {
-          query.orWhere(
-            'archive.rowid IN (SELECT rowid FROM notice_archives_fts WHERE notice_archives_fts MATCH :ftsQuery)',
-            { ftsQuery },
-          );
-        } else {
-          query.orWhere('archive.proposalReason LIKE :search', {
-            search: `%${search}%`,
-          });
-        }
-      }),
-    );
-  }
-
-  private buildFtsMatchQuery(search: string): string | null {
-    const terms = search
-      .trim()
-      .split(/\s+/)
-      .map((term) =>
-        term
-          .replace(/["'`]/g, ' ')
-          .replace(/[^\p{L}\p{N}_-]/gu, ' ')
-          .trim(),
-      )
-      .filter((term) => term.length > 0)
-      .map((term) => `"${term}"*`);
-
-    return terms.length > 0 ? terms.join(' AND ') : null;
-  }
-
-  private async queryArchiveNoticeNumsByIsDoneFilter(params: {
-    isDone: boolean;
-    consultationStatus?: ConsultationKind;
-    search?: string;
-    proposer?: string;
-    startDate?: Date;
-    endDate?: Date;
-    sortOrder: 'asc' | 'desc';
-    skip: number;
-    take: number;
-    knownTotal?: number;
-  }): Promise<{ total: number; noticeNums: number[] }> {
-    if (!this.summaryStateRepository) {
-      return { total: 0, noticeNums: [] };
-    }
-
-    const baseQb = this.archiveRepository.createQueryBuilder('archive').where(
-      `EXISTS (
-          SELECT 1
-          FROM notice_archive_snapshot_states summary
-          WHERE summary.notice_num = archive.noticeNum
-            AND summary.is_done = :isDone
-        )`,
-      {
-        isDone: params.isDone ? 1 : 0,
-      },
-    );
-
-    this.applyArchiveSearchFilters(baseQb, params);
-
-    const hasArchiveFilters = Boolean(
-      params.search?.trim() ||
-      params.proposer?.trim() ||
-      params.startDate ||
-      params.endDate ||
-      params.consultationStatus,
-    );
-    const total =
-      params.knownTotal !== undefined
-        ? params.knownTotal
-        : hasArchiveFilters
-          ? await baseQb.clone().getCount()
-          : await this.summaryStateRepository.count({
-              where: { isDone: params.isDone },
-            });
-    if (params.take <= 0) {
-      return { total, noticeNums: [] };
-    }
-
-    const rows = await baseQb
-      .clone()
-      .select('archive.noticeNum', 'noticeNum')
-      .orderBy('archive.noticeNum', params.sortOrder === 'asc' ? 'ASC' : 'DESC')
-      .offset(params.skip)
-      .limit(params.take)
-      .getRawMany<{ noticeNum: number }>();
-
-    return {
-      total,
-      noticeNums: rows.map((row) => Number(row.noticeNum)),
-    };
-  }
-
-  private createArchiveNoticeItemQueryBuilder(
-    alias = 'archive',
-  ): SelectQueryBuilder<NoticeArchive> {
-    return this.archiveRepository
-      .createQueryBuilder(alias)
-      .select([
-        `${alias}.noticeNum`,
-        `${alias}.subject`,
-        `${alias}.proposerCategory`,
-        `${alias}.committee`,
-        `${alias}.assemblyLink`,
-        `${alias}.contentId`,
-        `${alias}.contentNoticePeriod`,
-        `${alias}.attachmentPdfFile`,
-        `${alias}.attachmentHwpFile`,
-        `${alias}.lifecycleStatus`,
-        `${alias}.sourceDeletedAt`,
-        `${alias}.archiveStartedAt`,
-      ]);
   }
 
   private async getTrackedRowsByNoticeNums(
@@ -2388,840 +1842,49 @@ export class NoticeArchiveService {
     return map;
   }
 
-  private async applyCurrentOverlayFromDiffchain(
-    rows: Array<NoticeArchive | CachedNotice>,
-    includeProposalReason = true,
-  ): Promise<void> {
-    if (!this.changeTrackingService || rows.length === 0) {
-      return;
-    }
-
-    const noticeNums = rows
-      .map((row) => ('noticeNum' in row ? row.noticeNum : row.num))
-      .filter((num) => Number.isInteger(num) && num > 0);
-
-    if (noticeNums.length === 0) {
-      return;
-    }
-
-    const latestByNoticeNum =
-      await this.changeTrackingService.getLatestFieldValuesForFields(
-        noticeNums,
-        [
-          'subject',
-          'proposerCategory',
-          'committee',
-          'contentId',
-          'noticePeriod',
-          ...(includeProposalReason ? ['proposalReason'] : []),
-          'lifecycleStatus',
-          'sourceDeletedAt',
-        ],
-      );
-
-    for (const row of rows) {
-      const noticeNum = 'noticeNum' in row ? row.noticeNum : row.num;
-      const fields = latestByNoticeNum.get(noticeNum);
-      if (!fields) continue;
-
-      const setRequiredText = (
-        fieldPath: 'subject' | 'proposerCategory' | 'committee',
-      ) => {
-        if (!fields.has(fieldPath)) return;
-        const value = fields.get(fieldPath)?.trim();
-        if (value) row[fieldPath] = value;
-      };
-      setRequiredText('subject');
-      setRequiredText('proposerCategory');
-      setRequiredText('committee');
-
-      if (fields.has('contentId')) {
-        row.contentId = this.normalizeStableId(fields.get('contentId'));
-      }
-      if (fields.has('noticePeriod')) {
-        const period = fields.get('noticePeriod') ?? null;
-        if ('noticeNum' in row) row.contentNoticePeriod = period;
-        else row.noticePeriod = period;
-      }
-      if (fields.has('proposalReason')) {
-        const proposalReason = canonicalizeProposalReason(
-          fields.get('proposalReason'),
-        );
-        row.proposalReason =
-          'noticeNum' in row ? (proposalReason ?? '') : proposalReason;
-      }
-
-      const latestLifecycleStatus = fields.get('lifecycleStatus') ?? null;
-      if (
-        'lifecycleStatus' in row &&
-        (latestLifecycleStatus === NOTICE_LIFECYCLE_STATUS.ACTIVE ||
-          latestLifecycleStatus === NOTICE_LIFECYCLE_STATUS.SOURCE_DELETED ||
-          latestLifecycleStatus === NOTICE_LIFECYCLE_STATUS.RENUMBERED)
-      ) {
-        row.lifecycleStatus = latestLifecycleStatus;
-      }
-
-      const latestSourceDeletedAt = fields.get('sourceDeletedAt') ?? null;
-      if ('sourceDeletedAt' in row && latestSourceDeletedAt) {
-        const parsed = new Date(latestSourceDeletedAt);
-        if (!Number.isNaN(parsed.getTime())) {
-          row.sourceDeletedAt = parsed;
-        }
-      }
-    }
+  async getArchiveNotices(
+    query: ArchiveListQuery,
+  ): ReturnType<NoticeArchiveReader['getArchiveNotices']> {
+    return this.archiveReader.getArchiveNotices(query);
   }
-
-  async getArchiveNotices(query: ArchiveListQuery): Promise<{
-    items: ArchiveNoticeItem[];
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-    search: string;
-  }> {
-    const page = Math.max(1, query.page || 1);
-    const limit = Math.min(50, Math.max(1, query.limit || 10));
-    const skip = (page - 1) * limit;
-    const search = (query.search || '').trim();
-    const sortOrder = normalizeSortOrder(query.sortOrder);
-
-    let rows: NoticeArchive[] = [];
-    let total: number;
-
-    if (query.isDone !== undefined && this.summaryStateRepository) {
-      const paged = await this.queryArchiveNoticeNumsByIsDoneFilter({
-        isDone: query.isDone,
-        consultationStatus: query.consultationStatus,
-        search,
-        proposer: query.proposer,
-        startDate: query.startDate,
-        endDate: query.endDate,
-        sortOrder,
-        skip,
-        take: limit,
-      });
-      total = paged.total;
-
-      if (paged.noticeNums.length > 0) {
-        const fetched = await this.archiveRepository.find({
-          where: { noticeNum: In(paged.noticeNums) },
-          select: NOTICE_ITEM_SELECT,
-        });
-        const rank = new Map(
-          paged.noticeNums.map((num, idx) => [num, idx] as const),
-        );
-        rows = fetched.sort(
-          (a, b) => (rank.get(a.noticeNum) ?? 0) - (rank.get(b.noticeNum) ?? 0),
-        );
-      }
-    } else {
-      const baseQb = this.createArchiveNoticeItemQueryBuilder('archive');
-      this.applyArchiveSearchFilters(baseQb, {
-        search,
-        consultationStatus: query.consultationStatus,
-        proposer: query.proposer,
-        startDate: query.startDate,
-        endDate: query.endDate,
-      });
-
-      const [fetchedRows, fetchedTotal] = await baseQb
-        .clone()
-        .orderBy('archive.noticeNum', sortOrder === 'asc' ? 'ASC' : 'DESC')
-        .offset(skip)
-        .limit(limit)
-        .getManyAndCount();
-
-      rows = fetchedRows;
-      total = fetchedTotal;
-    }
-
-    if (this.summaryStateRepository && rows.length > 0) {
-      const summaryStates = await this.getSummaryStateByNoticeNums(
-        rows.map((row) => row.noticeNum),
-      );
-
-      for (const row of rows) {
-        const summaryState = summaryStates.get(row.noticeNum);
-        if (!summaryState) continue;
-        row.isDone = summaryState.isDone;
-        row.aiSummary = summaryState.aiSummary;
-        row.aiSummaryStatus = summaryState.aiSummaryStatus;
-      }
-    }
-
-    await this.applyCurrentOverlayFromDiffchain(rows);
-
-    return {
-      items: rows.map((row) => mapArchiveEntityToNoticeItem(row)),
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-      search,
-    };
-  }
-
   async listArchiveNotices(search?: string): Promise<ArchiveNoticeItem[]> {
-    const normalizedSearch = (search || '').trim();
-    const qb = this.createArchiveNoticeItemQueryBuilder('archive');
-    this.applyArchiveSearchFilters(qb, {
-      search: normalizedSearch,
-    });
-    const rows = await qb
-      .orderBy('archive.archiveStartedAt', 'DESC')
-      .addOrderBy('archive.noticeNum', 'DESC')
-      .getMany();
-
-    if (this.summaryStateRepository && rows.length > 0) {
-      const summaryStates = await this.getSummaryStateByNoticeNums(
-        rows.map((row) => row.noticeNum),
-      );
-
-      for (const row of rows) {
-        const summaryState = summaryStates.get(row.noticeNum);
-        if (!summaryState) continue;
-        row.isDone = summaryState.isDone;
-        row.aiSummary = summaryState.aiSummary;
-        row.aiSummaryStatus = summaryState.aiSummaryStatus;
-      }
-    }
-
-    await this.applyCurrentOverlayFromDiffchain(rows);
-
-    return rows.map((row) => mapArchiveEntityToNoticeItem(row));
+    return this.archiveReader.listArchiveNotices(search);
   }
-
-  async findLegalIdentityCandidates(params: {
-    query: string;
-    limit: number;
-    proposer?: string;
-    startDate?: Date;
-    endDate?: Date;
-    isDone?: boolean;
-    consultationStatus?: ConsultationKind;
-  }): Promise<ReturnType<typeof selectLegalIdentities>> {
-    const prefix = legalLookupPrefix(params.query);
-    if (!prefix) return { noticeNums: [] };
-    const qb = this.archiveRepository
-      .createQueryBuilder('archive')
-      .select('archive.noticeNum', 'noticeNum')
-      .addSelect('archive.subject', 'subject')
-      .where('archive.subject >= :prefix AND archive.subject < :upper', {
-        prefix,
-        upper: String.fromCodePoint(prefix.codePointAt(0)! + 1),
-      })
-      .orderBy('archive.noticeNum', 'DESC');
-    this.applyArchiveSearchFilters(qb, params);
-    this.applyRankedArchiveIsDoneFilter(qb, params.isDone);
-    const rows = await qb.getRawMany<{ noticeNum: number; subject: string }>();
-    return selectLegalIdentities(params.query, rows, params.limit);
+  async findLegalIdentityCandidates(
+    params: Parameters<NoticeArchiveReader['findLegalIdentityCandidates']>[0],
+  ) {
+    return this.archiveReader.findLegalIdentityCandidates(params);
   }
-
-  private applyRankedArchiveIsDoneFilter(
-    qb: SelectQueryBuilder<NoticeArchive>,
-    isDone: boolean | undefined,
-  ): void {
-    if (isDone === undefined || !this.summaryStateRepository) return;
-    qb.andWhere(
-      `EXISTS (
-          SELECT 1
-          FROM notice_archive_snapshot_states summary
-          WHERE summary.notice_num = archive.noticeNum
-            AND summary.is_done = :isDone
-        )`,
-      { isDone: isDone ? 1 : 0 },
-    );
+  async getArchiveNoticesByRankedNums(
+    params: Parameters<NoticeArchiveReader['getArchiveNoticesByRankedNums']>[0],
+  ) {
+    return this.archiveReader.getArchiveNoticesByRankedNums(params);
   }
-
-  /**
-   * Fetch archive notices for a pre-ranked list of notice numbers, preserving
-   * that rank order and applying the same archive filters (date range,
-   * proposer, isDone) as the keyword search path. The semantic board mode uses
-   * this to hydrate engine-ranked notice numbers into card rows without
-   * letting `noticeNum` ordering overrule relevance.
-   *
-   * The bounded filtered set supplies total and deduplication metadata. Only
-   * the visible slice needs summary state and current diffchain fields.
-   */
-  async getArchiveNoticesByRankedNums(params: {
-    noticeNums: number[];
-    proposer?: string;
-    startDate?: Date;
-    endDate?: Date;
-    isDone?: boolean;
-    consultationStatus?: ConsultationKind;
-    offset: number;
-    limit: number;
-  }): Promise<{ items: ArchiveNoticeItem[]; matchingNoticeNums: number[] }> {
-    const uniqueNums = Array.from(new Set(params.noticeNums)).filter(
-      (num) => Number.isInteger(num) && num > 0,
-    );
-
-    if (uniqueNums.length === 0) {
-      return { items: [], matchingNoticeNums: [] };
-    }
-
-    const qb = this.createArchiveNoticeItemQueryBuilder('archive');
-    qb.andWhere('archive.noticeNum IN (:...rankedNoticeNums)', {
-      rankedNoticeNums: uniqueNums,
-    });
-
-    this.applyRankedArchiveIsDoneFilter(qb, params.isDone);
-
-    this.applyArchiveSearchFilters(qb, {
-      proposer: params.proposer,
-      consultationStatus: params.consultationStatus,
-      startDate: params.startDate,
-      endDate: params.endDate,
-    });
-
-    const rows = await qb.getMany();
-    const rank = new Map(uniqueNums.map((num, idx) => [num, idx] as const));
-    rows.sort(
-      (a, b) => (rank.get(a.noticeNum) ?? 0) - (rank.get(b.noticeNum) ?? 0),
-    );
-
-    const matchingNoticeNums = rows.map((row) => row.noticeNum);
-    const pageRows = rows.slice(params.offset, params.offset + params.limit);
-
-    if (this.summaryStateRepository && pageRows.length > 0) {
-      const summaryStates = await this.getSummaryStateByNoticeNums(
-        pageRows.map((row) => row.noticeNum),
-      );
-
-      for (const row of pageRows) {
-        const summaryState = summaryStates.get(row.noticeNum);
-        if (!summaryState) continue;
-        row.isDone = summaryState.isDone;
-        row.aiSummary = summaryState.aiSummary;
-        row.aiSummaryStatus = summaryState.aiSummaryStatus;
-      }
-    }
-
-    // Board cards never expose the proposal body. Keep the other live fields.
-    await this.applyCurrentOverlayFromDiffchain(pageRows, false);
-
-    const items = pageRows.map((row) => mapArchiveEntityToNoticeItem(row));
-    return { items, matchingNoticeNums };
-  }
-
   async getArchiveNoticesByNoticeNums(
     noticeNums: number[],
   ): Promise<ArchiveNoticeItem[]> {
-    const uniqueNums = Array.from(new Set(noticeNums)).filter(
-      (num) => Number.isInteger(num) && num > 0,
-    );
-
-    if (uniqueNums.length === 0) {
-      return [];
-    }
-
-    const rows = await this.archiveRepository.find({
-      where: { noticeNum: In(uniqueNums) },
-      select: NOTICE_ITEM_SELECT,
-    });
-
-    if (rows.length === 0) {
-      return [];
-    }
-
-    const rank = new Map(uniqueNums.map((num, idx) => [num, idx] as const));
-    rows.sort(
-      (a, b) => (rank.get(a.noticeNum) ?? 0) - (rank.get(b.noticeNum) ?? 0),
-    );
-
-    if (this.summaryStateRepository) {
-      const summaryStates = await this.getSummaryStateByNoticeNums(
-        rows.map((row) => row.noticeNum),
-      );
-
-      for (const row of rows) {
-        const summaryState = summaryStates.get(row.noticeNum);
-        if (!summaryState) continue;
-        row.isDone = summaryState.isDone;
-        row.aiSummary = summaryState.aiSummary;
-        row.aiSummaryStatus = summaryState.aiSummaryStatus;
-      }
-    }
-
-    await this.applyCurrentOverlayFromDiffchain(rows);
-
-    return rows.map((row) => mapArchiveEntityToNoticeItem(row));
+    return this.archiveReader.getArchiveNoticesByNoticeNums(noticeNums);
   }
-
-  async getArchiveNoticesByOffset(query: ArchiveOffsetQuery): Promise<{
-    items: ArchiveNoticeItem[];
-    total: number;
-    search: string;
-  }> {
-    const skip = Math.max(0, query.skip || 0);
-    const take = Math.max(0, query.take || 0);
-    const search = (query.search || '').trim();
-    const sortOrder = normalizeSortOrder(query.sortOrder);
-    const nonDoneBaseQb = this.createArchiveNoticeItemQueryBuilder('archive');
-    this.applyArchiveSearchFilters(nonDoneBaseQb, {
-      search,
-      consultationStatus: query.consultationStatus,
-      proposer: query.proposer,
-      startDate: query.startDate,
-      endDate: query.endDate,
-    });
-
-    let total: number;
-    let rows: NoticeArchive[] = [];
-
-    if (query.isDone !== undefined && this.summaryStateRepository) {
-      // Select this filtered page exactly once, with or without a known count.
-      const paged = await this.queryArchiveNoticeNumsByIsDoneFilter({
-        isDone: query.isDone,
-        consultationStatus: query.consultationStatus,
-        search,
-        proposer: query.proposer,
-        startDate: query.startDate,
-        endDate: query.endDate,
-        sortOrder,
-        skip,
-        take,
-        knownTotal: query.knownTotal,
-      });
-      total = paged.total;
-
-      if (paged.noticeNums.length > 0) {
-        const fetched = await this.archiveRepository.find({
-          where: { noticeNum: In(paged.noticeNums) },
-          select: NOTICE_ITEM_SELECT,
-        });
-        const rank = new Map(
-          paged.noticeNums.map((num, idx) => [num, idx] as const),
-        );
-        rows = fetched.sort(
-          (a, b) => (rank.get(a.noticeNum) ?? 0) - (rank.get(b.noticeNum) ?? 0),
-        );
-      }
-    } else {
-      total = query.knownTotal ?? (await nonDoneBaseQb.clone().getCount());
-      if (take > 0) {
-        rows = await nonDoneBaseQb
-          .clone()
-          .orderBy('archive.noticeNum', sortOrder === 'asc' ? 'ASC' : 'DESC')
-          .offset(skip)
-          .limit(take)
-          .getMany();
-      }
-    }
-
-    if (take === 0) {
-      return { items: [], total, search };
-    }
-
-    if (this.summaryStateRepository && rows.length > 0) {
-      const summaryStates = await this.getSummaryStateByNoticeNums(
-        rows.map((row) => row.noticeNum),
-      );
-
-      for (const row of rows) {
-        const summaryState = summaryStates.get(row.noticeNum);
-        if (!summaryState) continue;
-        row.isDone = summaryState.isDone;
-        row.aiSummary = summaryState.aiSummary;
-        row.aiSummaryStatus = summaryState.aiSummaryStatus;
-      }
-    }
-
-    await this.applyCurrentOverlayFromDiffchain(rows);
-
-    return {
-      items: rows.map((row) => mapArchiveEntityToNoticeItem(row)),
-      total,
-      search,
-    };
+  async getArchiveNoticesByOffset(
+    query: ArchiveOffsetQuery,
+  ): ReturnType<NoticeArchiveReader['getArchiveNoticesByOffset']> {
+    return this.archiveReader.getArchiveNoticesByOffset(query);
   }
-
   async getArchivedNoticeDetail(
     noticeNum: number,
   ): Promise<ArchiveDetailResult | null> {
-    return this.artifactSupport.getArchivedNoticeDetail(noticeNum);
+    return this.archiveReader.getArchivedNoticeDetail(noticeNum);
   }
-
   async getArchivedNoticeDetailWithRevision(
     noticeNum: number,
     revRaw?: string,
     options?: { includeTimeline?: boolean },
-  ): Promise<{
-    detail: ArchiveDetailResult;
-    timeline: Awaited<
-      ReturnType<ChangeTrackingService['getNoticeChangeTimeline']>
-    >;
-    revision: {
-      requestedRev: number | null;
-      resolvedRev: number | null;
-      headRev: number | null;
-      hasDiffchain: boolean;
-      isHistorical: boolean;
-      hasLegacyGenesisBoundary: boolean;
-      legacyGenesisBoundaryAt: Date | null;
-    };
-  }> {
-    const detail = await this.getArchivedNoticeDetail(noticeNum);
-    if (!detail) {
-      throw new NotFoundException(
-        `의안번호 ${noticeNum}에 해당하는 아카이브 입법예고를 찾을 수 없습니다.`,
-      );
-    }
-
-    const requestedRev = this.parseRevisionQuery(revRaw);
-    const includeTimeline = options?.includeTimeline === true;
-
-    if (!includeTimeline && requestedRev === null) {
-      const metadata = this.changeTrackingService
-        ? await this.changeTrackingService.getNoticeRevisionMetadata(noticeNum)
-        : {
-            headRev: null,
-            hasLegacyGenesisBoundary: false,
-            legacyGenesisBoundaryAt: null,
-          };
-
-      const resolvedRev = metadata.headRev;
-
-      // Archive rows are immutable, so repairs (proposalReason backfill,
-      // source_deleted detection, renumbering, ...) exist only as appended
-      // diffchain events. Without this overlay the default detail response
-      // would serve the stale snapshot column while list endpoints already
-      // show the chain-head value.
-      await this.applyCurrentOverlayToDetail(detail);
-
-      return {
-        detail,
-        timeline: [],
-        revision: {
-          requestedRev: null,
-          resolvedRev,
-          headRev: metadata.headRev,
-          hasDiffchain: metadata.headRev !== null,
-          isHistorical: false,
-          hasLegacyGenesisBoundary: metadata.hasLegacyGenesisBoundary,
-          legacyGenesisBoundaryAt: metadata.legacyGenesisBoundaryAt,
-        },
-      };
-    }
-
-    const timeline = this.changeTrackingService
-      ? await this.changeTrackingService.getCompleteNoticeChangeTimeline(
-          noticeNum,
-        )
-      : [];
-
-    const eventsAsc = [...timeline].sort(
-      (a, b) => a.eventHeight - b.eventHeight,
+  ): ReturnType<NoticeArchiveReader['getArchivedNoticeDetailWithRevision']> {
+    return this.archiveReader.getArchivedNoticeDetailWithRevision(
+      noticeNum,
+      revRaw,
+      options,
     );
-    const headRev =
-      eventsAsc.length > 0 ? eventsAsc[eventsAsc.length - 1].eventHeight : null;
-
-    if (requestedRev !== null && (headRev === null || requestedRev > headRev)) {
-      throw new BadRequestException(
-        `요청하신 리비전이 유효하지 않습니다. requested_rev=${requestedRev}, head_rev=${headRev ?? 0}`,
-      );
-    }
-
-    const resolvedRev = requestedRev ?? headRev;
-    const excludedOverlayFields =
-      requestedRev === null ? new Set<string>(['isDone']) : undefined;
-    const detailWithRevision = this.applyRevisionOverlay(
-      detail,
-      eventsAsc,
-      resolvedRev,
-      {
-        excludedFieldPaths: excludedOverlayFields,
-      },
-    );
-    const legacyGenesisEvent = eventsAsc.find(
-      (event) => event.source === NoticeChangeSource.BOOTSTRAP_LEGACY_SEED,
-    );
-
-    return {
-      detail: detailWithRevision,
-      timeline,
-      revision: {
-        requestedRev,
-        resolvedRev,
-        headRev,
-        hasDiffchain: headRev !== null,
-        isHistorical:
-          resolvedRev !== null && headRev !== null && resolvedRev < headRev,
-        hasLegacyGenesisBoundary: Boolean(legacyGenesisEvent),
-        legacyGenesisBoundaryAt: legacyGenesisEvent?.detectedAt ?? null,
-      },
-    };
-  }
-
-  private parseRevisionQuery(revRaw?: string): number | null {
-    if (revRaw === undefined || revRaw === null || revRaw.trim() === '') {
-      return null;
-    }
-
-    const parsed = Number.parseInt(revRaw, 10);
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      throw new BadRequestException('rev 파라미터는 1 이상의 정수여야 합니다.');
-    }
-
-    return parsed;
-  }
-
-  /**
-   * Applies the diffchain head values to a detail payload.
-   *
-   * The revision-aware path gets chain values from `applyRevisionOverlay`,
-   * but the default detail response (no `rev`, no timeline) skips it — this
-   * helper gives it the same head overlay the list endpoints apply through
-   * `applyCurrentOverlayFromDiffchain`, so a repair that only exists as an
-   * appended event (e.g. the proposalReason backfill) is visible to the UI.
-   *
-   * The response advertises `revision.resolvedRev = headRev`, so the payload
-   * must actually carry the head revision's values: after the list-item
-   * subset above, every remaining tracked field is read from the chain head
-   * and written through `applyTrackedValue` — the same writer
-   * `applyRevisionOverlay` uses — so the default response matches
-   * `?rev=headRev` instead of silently serving the previous revision.
-   *
-   * `isDone` is intentionally untouched: it lives in the summary-state table,
-   * mirroring the excluded field of the revision-aware path.
-   */
-  private async applyCurrentOverlayToDetail(
-    detail: ArchiveDetailResult,
-  ): Promise<void> {
-    if (!this.changeTrackingService) {
-      return;
-    }
-
-    const overlayRow = {
-      noticeNum: detail.notice.num,
-      subject: detail.notice.subject,
-      proposerCategory: detail.notice.proposerCategory,
-      committee: detail.notice.committee,
-      contentId: detail.notice.contentId,
-      proposalReason: detail.originalContent.proposalReason,
-      lifecycleStatus: detail.notice.lifecycleStatus,
-      sourceDeletedAt: detail.notice.sourceDeletedAt,
-    } as unknown as NoticeArchive;
-
-    await this.applyCurrentOverlayFromDiffchain([overlayRow]);
-
-    detail.notice.subject = overlayRow.subject;
-    detail.notice.proposerCategory = overlayRow.proposerCategory;
-    detail.notice.committee = overlayRow.committee;
-    detail.notice.contentId = overlayRow.contentId ?? null;
-    detail.notice.lifecycleStatus = overlayRow.lifecycleStatus;
-    detail.notice.sourceDeletedAt = overlayRow.sourceDeletedAt ?? null;
-    detail.originalContent.contentId =
-      overlayRow.contentId ?? detail.originalContent.contentId;
-    detail.originalContent.proposalReason = overlayRow.proposalReason ?? '';
-
-    const latestByField =
-      await this.changeTrackingService.getLatestFieldValuesForFields(
-        [detail.notice.num],
-        this.detailChainHeadFieldPaths,
-      );
-    const fields = latestByField.get(detail.notice.num);
-    if (!fields) {
-      return;
-    }
-
-    for (const fieldPath of this.detailChainHeadFieldPaths) {
-      // A field with no diffchain record was never changed by a repair, so
-      // the immutable snapshot value stays authoritative for it.
-      if (!fields.has(fieldPath)) {
-        continue;
-      }
-
-      this.applyTrackedValue(detail, fieldPath, fields.get(fieldPath) ?? null);
-    }
-  }
-
-  private applyRevisionOverlay(
-    base: ArchiveDetailResult,
-    eventsAsc: Awaited<
-      ReturnType<ChangeTrackingService['getNoticeChangeTimeline']>
-    >,
-    targetRev: number | null,
-    options?: {
-      excludedFieldPaths?: ReadonlySet<string>;
-    },
-  ): ArchiveDetailResult {
-    const copied: ArchiveDetailResult = {
-      ...base,
-      notice: {
-        ...base.notice,
-        attachments: { ...base.notice.attachments },
-      },
-      originalContent: { ...base.originalContent },
-      archiveMetadata: {
-        ...base.archiveMetadata,
-        integrity: { ...base.archiveMetadata.integrity },
-        http: { ...base.archiveMetadata.http },
-      },
-      screenshotMeta: { ...base.screenshotMeta },
-    };
-
-    const timelineState = new Map<string, string | null>(
-      this.revisionTrackedFieldPaths.map((fieldPath) => [fieldPath, null]),
-    );
-    const firstSeenEventHeight = new Map<string, number>();
-    const excludedFieldPaths = options?.excludedFieldPaths;
-
-    for (const event of eventsAsc) {
-      for (const detail of event.details) {
-        if (!timelineState.has(detail.fieldPath)) {
-          continue;
-        }
-
-        if (excludedFieldPaths?.has(detail.fieldPath)) {
-          continue;
-        }
-
-        if (!firstSeenEventHeight.has(detail.fieldPath)) {
-          firstSeenEventHeight.set(detail.fieldPath, event.eventHeight);
-        }
-
-        if (targetRev === null || event.eventHeight <= targetRev) {
-          timelineState.set(detail.fieldPath, detail.afterValue);
-        }
-      }
-
-      if (targetRev !== null && event.eventHeight > targetRev) {
-        break;
-      }
-    }
-
-    for (const fieldPath of this.revisionTrackedFieldPaths) {
-      if (excludedFieldPaths?.has(fieldPath)) {
-        continue;
-      }
-
-      const seenAt = firstSeenEventHeight.get(fieldPath);
-
-      // Legacy chains may not include some fields at all. Keep base values for
-      // never-seen fields instead of forcing null.
-      if (seenAt === undefined) {
-        continue;
-      }
-
-      // If a field first appears after targetRev, it did not exist yet at that
-      // historical point, so force it to null.
-      if (targetRev !== null && targetRev < seenAt) {
-        this.applyTrackedValue(copied, fieldPath, null);
-        continue;
-      }
-
-      this.applyTrackedValue(
-        copied,
-        fieldPath,
-        timelineState.get(fieldPath) ?? null,
-      );
-    }
-
-    return copied;
-  }
-
-  private applyTrackedValue(
-    detail: ArchiveDetailResult,
-    fieldPath: string,
-    value: string | null,
-  ): void {
-    const toStringOrNull = (raw: string | null): string | null => {
-      if (raw === null) return null;
-      const normalized = raw.trim();
-      return normalized.length > 0 ? normalized : null;
-    };
-
-    const toBooleanOrNull = (raw: string | null): boolean | null => {
-      const normalized = toStringOrNull(raw)?.toLowerCase();
-      if (!normalized) return null;
-      if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
-      if (['false', '0', 'no', 'off'].includes(normalized)) return false;
-      return null;
-    };
-
-    switch (fieldPath) {
-      case 'num': {
-        const parsed = value === null ? Number.NaN : Number.parseInt(value, 10);
-        if (Number.isInteger(parsed) && parsed > 0) {
-          detail.notice.num = parsed;
-        }
-        return;
-      }
-      case 'subject':
-        detail.notice.subject = value ?? '';
-        return;
-      case 'proposerCategory':
-        detail.notice.proposerCategory = value ?? '';
-        return;
-      case 'committee':
-        detail.notice.committee = value ?? '';
-        return;
-      case 'proposalReason':
-        detail.originalContent.proposalReason = value ?? '';
-        return;
-      case 'billNumber':
-      case 'contentBillNumber':
-        detail.originalContent.billNumber = toStringOrNull(value);
-        return;
-      case 'proposer':
-      case 'contentProposer':
-        detail.originalContent.proposer = toStringOrNull(value);
-        return;
-      case 'proposalDate':
-      case 'contentProposalDate':
-        detail.originalContent.proposalDate = toStringOrNull(value);
-        return;
-      case 'contentCommittee':
-        detail.originalContent.committee = toStringOrNull(value);
-        return;
-      case 'referralDate':
-      case 'contentReferralDate':
-        detail.originalContent.referralDate = toStringOrNull(value);
-        return;
-      case 'noticePeriod':
-      case 'contentNoticePeriod':
-        detail.originalContent.noticePeriod = toStringOrNull(value);
-        return;
-      case 'proposalSession':
-      case 'contentProposalSession':
-        detail.originalContent.proposalSession = toStringOrNull(value);
-        return;
-      case 'isDone': {
-        const parsed = toBooleanOrNull(value);
-        if (parsed !== null) {
-          detail.notice.isDone = parsed;
-        }
-        return;
-      }
-      case 'lifecycleStatus': {
-        const normalized = toStringOrNull(value);
-        if (
-          normalized === NOTICE_LIFECYCLE_STATUS.ACTIVE ||
-          normalized === NOTICE_LIFECYCLE_STATUS.SOURCE_DELETED ||
-          normalized === NOTICE_LIFECYCLE_STATUS.RENUMBERED
-        ) {
-          detail.notice.lifecycleStatus = normalized;
-        }
-        return;
-      }
-      case 'sourceDeletedAt': {
-        const normalized = toStringOrNull(value);
-        if (!normalized) {
-          detail.notice.sourceDeletedAt = null;
-          return;
-        }
-
-        const parsed = new Date(normalized);
-        detail.notice.sourceDeletedAt = Number.isNaN(parsed.getTime())
-          ? null
-          : parsed;
-        return;
-      }
-      default:
-        return;
-    }
   }
 
   async buildArchiveExportFile(
@@ -3417,19 +2080,7 @@ export class NoticeArchiveService {
   async getScreenshotByNoticeNum(
     noticeNum: number,
   ): Promise<{ blob: Buffer; format: string } | null> {
-    const row = await this.archiveRepository.findOne({
-      where: { noticeNum },
-      select: { screenshotBlob: true, screenshotFormat: true },
-    });
-
-    if (!row?.screenshotBlob) {
-      return null;
-    }
-
-    return {
-      blob: row.screenshotBlob,
-      format: row.screenshotFormat ?? 'jpeg',
-    };
+    return this.artifactSupport.getScreenshotByNoticeNum(noticeNum);
   }
 
   /**
@@ -3600,63 +2251,16 @@ export class NoticeArchiveService {
    * current Assembly (`BACKFILL_MIN_NOTICE_NUM`): an earlier Assembly's rows
    * hold a snapshot no live source can serve again.
    */
-  async getNoticesWithMissingSnapshotArtifacts(limit: number): Promise<{
-    pal: Array<{ num: number; assemblyLink: string }>;
-    nsm: Array<{ num: number }>;
-  }> {
-    if (limit <= 0) {
-      return { pal: [], nsm: [] };
-    }
-
-    const [palRows, nsmRows] = await Promise.all([
-      this.archiveRepository.find({
-        select: { noticeNum: true, assemblyLink: true },
-        where: {
-          noticeNum: MoreThanOrEqual(
-            APP_CONSTANTS.ARCHIVE_SYNC.BACKFILL_MIN_NOTICE_NUM,
-          ),
-          sourceHtml: IsNull(),
-          contentId: Raw((alias) => `${alias} IS NOT NULL`),
-          lifecycleStatus: NOTICE_LIFECYCLE_STATUS.ACTIVE,
-        },
-        order: { noticeNum: 'DESC' },
-        take: limit,
-      }),
-      this.archiveRepository.find({
-        select: { noticeNum: true },
-        where: {
-          noticeNum: MoreThanOrEqual(
-            APP_CONSTANTS.ARCHIVE_SYNC.BACKFILL_MIN_NOTICE_NUM,
-          ),
-          sourceHtml: IsNull(),
-          contentId: IsNull(),
-          lifecycleStatus: NOTICE_LIFECYCLE_STATUS.ACTIVE,
-        },
-        order: { noticeNum: 'DESC' },
-        take: limit,
-      }),
-    ]);
-
-    const latestNsmContentIds =
-      await this.changeTrackingService.getLatestFieldValues(
-        nsmRows.map((row) => row.noticeNum),
-        'contentId',
-      );
-
-    return {
-      pal: palRows
-        .filter((row) => row.assemblyLink?.trim())
-        .map((row) => ({
-          num: row.noticeNum,
-          assemblyLink: row.assemblyLink,
-        })),
-      nsm: nsmRows
-        .filter(
-          (row) =>
-            !this.normalizeStableId(latestNsmContentIds.get(row.noticeNum)),
-        )
-        .map((row) => ({ num: row.noticeNum })),
-    };
+  async getNoticesWithMissingSnapshotArtifacts(
+    limit: number,
+    nsmLimit = limit,
+  ): ReturnType<
+    NoticeArchiveArtifactCandidateReader['getMissingSnapshotArtifacts']
+  > {
+    return this.artifactCandidateReader.getMissingSnapshotArtifacts(
+      limit,
+      nsmLimit,
+    );
   }
 
   /**
@@ -3851,7 +2455,7 @@ export class NoticeArchiveService {
    * text, so repeated backfill runs never emit duplicate events.
    *
    * @param noticeNum The notice number to repair.
-   * @param proposalReason The recovered 제안이유 (already trimmed by the caller).
+   * @param proposalReason The recovered `제안이유` (already trimmed by the caller).
    */
   async appendLikmsProposalReasonRepair(
     noticeNum: number,
@@ -4323,7 +2927,7 @@ export class NoticeArchiveService {
         if (!latestByField.has(fieldPath)) {
           continue;
         }
-        merged[fieldPath] = this.coerceTrackedFieldValueForSnapshot(
+        merged[fieldPath] = coerceTrackedSnapshotValue(
           fieldPath,
           latestByField.get(fieldPath) ?? null,
         );
@@ -4431,27 +3035,6 @@ export class NoticeArchiveService {
         `Failed to reset AI summary state after proposalReason change for notice ${noticeNum}: ${(error as Error).message}`,
       );
     }
-  }
-
-  private coerceTrackedFieldValueForSnapshot(
-    fieldPath: string,
-    value: string | null,
-  ): unknown {
-    if (value === null) {
-      return null;
-    }
-
-    if (fieldPath === 'num') {
-      const parsed = Number.parseInt(value, 10);
-      return Number.isFinite(parsed) ? parsed : value;
-    }
-
-    if (fieldPath === 'isDone') {
-      if (value === 'true') return true;
-      if (value === 'false') return false;
-    }
-
-    return value;
   }
 
   async getExistingNoticeNumSet(noticeNums: number[]): Promise<Set<number>> {
@@ -4709,7 +3292,7 @@ export class NoticeArchiveService {
       this.getMaintenanceDeps(),
       limit,
     );
-    await this.applyCurrentOverlayFromDiffchain(notices);
+    await this.archiveReader.applyCurrentOverlayFromDiffchain(notices);
     return notices;
   }
 

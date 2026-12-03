@@ -137,3 +137,55 @@ describe('ApiReadRateLimitService', () => {
     expect(cacheKey).toContain(IpMaskingUtil.hashIp('203.0.113.7'));
   });
 });
+
+describe('API read rate-limit concurrent admission', () => {
+  it('accepts exactly the configured budget across simultaneous requests for one key', async () => {
+    const values = new Map<string, number>();
+    const cache = {
+      getNumber: jest.fn(async (key: string) => values.get(key) ?? null),
+      setNumber: jest.fn(async (key: string, value: number) => {
+        values.set(key, value);
+      }),
+    };
+    const limiter = new ApiReadRateLimitService(cache as never);
+    const request = { ip: '203.0.113.1', headers: {}, socket: {} };
+    const results = await Promise.allSettled(
+      Array.from({ length: 61 }, () => limiter.assertAllowed(request as never)),
+    );
+    expect(
+      results.filter((result) => result.status === 'fulfilled'),
+    ).toHaveLength(60);
+    expect(
+      results.filter((result) => result.status === 'rejected'),
+    ).toHaveLength(1);
+    expect([...values.values()]).toEqual([60]);
+  });
+  it('releases a failed key and keeps unrelated buckets independent', async () => {
+    const values = new Map<string, number>();
+    let fail = true;
+    const cache = {
+      getNumber: jest.fn(async (key: string) => {
+        if (fail) {
+          fail = false;
+          throw new Error('Fixture outage');
+        }
+        return values.get(key) ?? null;
+      }),
+      setNumber: jest.fn(async (key: string, value: number) => {
+        values.set(key, value);
+      }),
+    };
+    const limiter = new ApiReadRateLimitService(cache as never);
+    const request = { ip: '203.0.113.1', headers: {}, socket: {} };
+    await expect(limiter.assertAllowed(request as never)).rejects.toThrow(
+      'Fixture outage',
+    );
+    await expect(
+      limiter.assertAllowed(request as never),
+    ).resolves.toBeUndefined();
+    await expect(
+      limiter.assertAllowed(request as never, 'expensive'),
+    ).resolves.toBeUndefined();
+    expect([...values.values()]).toEqual([1, 1]);
+  });
+});

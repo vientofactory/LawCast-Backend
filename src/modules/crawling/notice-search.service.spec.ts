@@ -48,4 +48,41 @@ describe('NoticeSearchService', () => {
     ]);
     expect(result.total).toBe(201);
   });
+  it('keeps delimiter-containing search tuples independent while requests overlap', async () => {
+    const archive = {
+      getArchiveNotices: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    };
+    const service = new NoticeSearchService(archive as never, {} as never);
+    const queries = [
+      { keyword: 'alpha|beta', proposer: 'gamma', page: 2, limit: 10 },
+      { keyword: 'alpha', proposer: 'beta|gamma', page: 2, limit: 10 },
+    ];
+    const results = await Promise.all(
+      queries.map((query) => service.searchNotices(query)),
+    );
+    expect(archive.getArchiveNotices).toHaveBeenCalledTimes(2);
+    expect(results.map((result) => [result.keyword, result.proposer])).toEqual(
+      queries.map((query) => [query.keyword, query.proposer]),
+    );
+  });
+
+  it('coalesces identical normalized searches and releases the entry after completion', async () => {
+    const archive = {
+      getArchiveNotices: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    };
+    const service = new NoticeSearchService(archive as never, {} as never);
+    const query = { keyword: 'alpha', proposer: 'beta', page: 2, limit: 10 };
+    const results = await Promise.all([
+      service.searchNotices({
+        ...query,
+        keyword: ' alpha ',
+        proposer: ' beta ',
+      }),
+      service.searchNotices({ ...query, includeDone: true }),
+    ]);
+    expect(archive.getArchiveNotices).toHaveBeenCalledTimes(1);
+    expect(results[0]).toEqual(results[1]);
+    await service.searchNotices(query);
+    expect(archive.getArchiveNotices).toHaveBeenCalledTimes(2);
+  });
 });

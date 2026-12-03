@@ -88,9 +88,16 @@ describe('DiscussionsService', () => {
         { id: 3, noticeNum: 2200003 },
       ];
       (threadRepo.find as jest.Mock).mockResolvedValue(idleThreads);
+      let candidateIndex = 0;
       dataSource.transaction.mockImplementation(async (callback) =>
         callback({
-          findOne: jest.fn().mockResolvedValue(null),
+          findOne: jest
+            .fn()
+            .mockImplementation(async (entity) =>
+              entity === DiscussionThread
+                ? idleThreads[candidateIndex++]
+                : null,
+            ),
           create: jest.fn().mockImplementation((_entity, value) => value),
           save: jest.fn().mockResolvedValue(undefined),
           update: jest.fn().mockResolvedValue({ affected: 1 }),

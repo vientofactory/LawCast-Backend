@@ -151,3 +151,47 @@ describe('CacheService recent notice snapshot', () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('CacheService Redis health probe expiry', () => {
+  it.each([50, 1000])(
+    'keeps its probe alive across a %ims Redis round trip',
+    async (latencyMs) => {
+      jest.useFakeTimers({ now: 0 });
+      const values = new Map<string, { value: unknown; expiresAt: number }>();
+      const cacheManager = {
+        set: jest.fn(async (key: string, value: unknown, ttl: number) => {
+          values.set(key, { value, expiresAt: Date.now() + ttl });
+        }),
+        get: jest.fn(async (key: string) => {
+          if (key.startsWith('health_check_')) {
+            jest.advanceTimersByTime(latencyMs);
+            const entry = values.get(key);
+            return entry && entry.expiresAt > Date.now()
+              ? entry.value
+              : undefined;
+          }
+          return null;
+        }),
+        del: jest.fn(async (key: string) => {
+          values.delete(key);
+        }),
+      };
+      const service = new CacheService(cacheManager as never);
+      try {
+        expect(await service.getRedisStatus()).toMatchObject({
+          connected: true,
+          responseTime: latencyMs,
+          cacheInfo: { size: 0, isInitialized: false },
+        });
+        expect(cacheManager.set).toHaveBeenCalledWith(
+          'health_check_0',
+          'performance_test',
+          30_000,
+        );
+        expect(cacheManager.del).toHaveBeenCalledWith('health_check_0');
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+});

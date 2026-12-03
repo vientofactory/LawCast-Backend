@@ -495,8 +495,10 @@ export class DiscordBridgeService implements OnModuleInit, OnModuleDestroy {
 
       const textChannel = channel as TextChannel;
       const embed = this.buildDbMirrorErrorAnnouncementEmbed(params);
-      const existingMessages =
-        await this.findExistingMirrorErrorAnnouncements(textChannel);
+      const existingMessages = await this.findExistingMirrorAnnouncements(
+        textChannel,
+        'error',
+      );
       const primary = existingMessages[0] ?? null;
 
       if (primary) {
@@ -534,8 +536,10 @@ export class DiscordBridgeService implements OnModuleInit, OnModuleDestroy {
       }
 
       const textChannel = channel as TextChannel;
-      const errorMessages =
-        await this.findExistingMirrorErrorAnnouncements(textChannel);
+      const errorMessages = await this.findExistingMirrorAnnouncements(
+        textChannel,
+        'error',
+      );
       for (const message of errorMessages) {
         await message.delete().catch(() => {});
       }
@@ -661,6 +665,7 @@ export class DiscordBridgeService implements OnModuleInit, OnModuleDestroy {
 
   private async findExistingMirrorAnnouncements(
     channel: TextChannel,
+    kind: 'success' | 'error' = 'success',
   ): Promise<Message[]> {
     const botUserId = this.client?.user?.id;
     if (!botUserId) {
@@ -692,64 +697,15 @@ export class DiscordBridgeService implements OnModuleInit, OnModuleDestroy {
           const footer = embed.footer?.text ?? '';
           const title = embed.title ?? '';
           const footerMatched =
-            footer === this.DB_MIRROR_ANNOUNCEMENT_FOOTER ||
-            footer === this.DB_MIRROR_ANNOUNCEMENT_LEGACY_FOOTER;
-          const titleMatched = title === this.DB_MIRROR_ANNOUNCEMENT_TITLE;
-          return footerMatched || titleMatched;
-        });
-
-        if (hasMarker) {
-          matchedMessages.push(message);
-        }
-      }
-
-      before = messages.last()?.id;
-      if (!before) {
-        break;
-      }
-    }
-
-    return matchedMessages.sort(
-      (a, b) => b.createdTimestamp - a.createdTimestamp,
-    );
-  }
-
-  private async findExistingMirrorErrorAnnouncements(
-    channel: TextChannel,
-  ): Promise<Message[]> {
-    const botUserId = this.client?.user?.id;
-    if (!botUserId) {
-      return [];
-    }
-
-    const matchedMessages: Message[] = [];
-
-    let before: string | undefined;
-    const maxScanBatches = 6;
-    const pageSize = 50;
-
-    for (let batch = 0; batch < maxScanBatches; batch += 1) {
-      const messages = await channel.messages.fetch({
-        limit: pageSize,
-        ...(before ? { before } : {}),
-      });
-
-      if (messages.size === 0) {
-        break;
-      }
-
-      for (const message of messages.values()) {
-        if (message.author.id !== botUserId) {
-          continue;
-        }
-
-        const hasMarker = message.embeds.some((embed) => {
-          const footer = embed.footer?.text ?? '';
-          const title = embed.title ?? '';
-          const footerMatched =
-            footer === this.DB_MIRROR_ERROR_ANNOUNCEMENT_FOOTER;
+            kind === 'error'
+              ? footer === this.DB_MIRROR_ERROR_ANNOUNCEMENT_FOOTER
+              : footer === this.DB_MIRROR_ANNOUNCEMENT_FOOTER ||
+                footer === this.DB_MIRROR_ANNOUNCEMENT_LEGACY_FOOTER;
           const titleMatched =
-            title === this.DB_MIRROR_ERROR_ANNOUNCEMENT_TITLE;
+            title ===
+            (kind === 'error'
+              ? this.DB_MIRROR_ERROR_ANNOUNCEMENT_TITLE
+              : this.DB_MIRROR_ANNOUNCEMENT_TITLE);
           return footerMatched || titleMatched;
         });
 

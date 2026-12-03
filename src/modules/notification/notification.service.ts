@@ -12,6 +12,7 @@ import { type CachedNotice } from '../../types/cache.types';
 import { type ChangeEventType } from '../change-tracking/notice-change-event.entity';
 import { type NoticeChangeSource } from '../change-tracking/notice-change-source.enum';
 import { buildFrontendUrl } from './notification-helpers';
+import { DiscordRateLimitAdmission } from './discord-rate-limit-admission';
 
 export interface ChangeNotificationPayload {
   noticeNum: number;
@@ -80,29 +81,18 @@ export class NotificationService {
     sourceDeletedAt: '소스 삭제 감지 시각',
   };
 
-  // Rate limit keys
-  private readonly RATE_LIMIT_KEYS = {
-    GLOBAL: 'rate_limit:global',
-    WEBHOOK: (webhookId: number) => `rate_limit:webhook:${webhookId}`,
-  };
-  private readonly RATE_LIMIT_TTL_SECONDS = {
-    GLOBAL: 60,
-    WEBHOOK: 60 * 60,
-  };
-
-  // Tracks permanently failed webhooks to prevent duplicate attempts
   private readonly permanentlyFailedWebhooks = new Set<number>();
-  private globalLastSendAt = 0;
-  private readonly webhookLastSendAt = new Map<number, number>();
-  private isRateLimitStateHydrated = false;
+  private readonly rateLimitAdmission: DiscordRateLimitAdmission;
 
   constructor(
     private cacheService: CacheService,
     private configService: ConfigService,
-  ) {}
+  ) {
+    this.rateLimitAdmission = new DiscordRateLimitAdmission(this.cacheService);
+  }
 
   /**
-   * Sends notifications to multiple webhooks in parallel and returns the results.
+   * Sends notifications to webhooks with shared rate-limit admission and returns the results.
    * @param notice The cached notice to be sent.
    * @param webhooks The array of webhooks to send the notification to.
    * @param abortSignal Optional signal to abort the batch operation.
@@ -325,7 +315,7 @@ export class NotificationService {
       abortSignal?: AbortSignal;
     },
   ): Promise<NotificationSendResult[]> {
-    await this.hydrateRateLimitState();
+    await this.rateLimitAdmission.hydrate();
 
     const results: NotificationSendResult[] = [];
 
@@ -344,14 +334,14 @@ export class NotificationService {
         continue;
       }
 
-      await this.waitForRateLimit(webhook.id, options.abortSignal);
+      await this.rateLimitAdmission.reserve(webhook.id, options.abortSignal);
 
       try {
         const discordWebhook = new DiscordWebhook(webhook.url);
         discordWebhook.setUsername(options.username);
         await discordWebhook.send(embed);
 
-        await this.updateRateLimitTimestamp(webhook.id);
+        await this.rateLimitAdmission.recordSuccess(webhook.id);
         this.permanentlyFailedWebhooks.delete(webhook.id);
 
         results.push({ webhookId: webhook.id, success: true });
@@ -1102,121 +1092,12 @@ export class NotificationService {
   }
 
   /**
-   * Calculates the necessary wait time to comply with Discord rate limits and waits.
-   * @param webhookId The ID of the webhook to check rate limits for.
-   * @param abortSignal Optional AbortSignal to cancel the wait.
-   */
-  private async waitForRateLimit(
-    webhookId: number,
-    abortSignal?: AbortSignal,
-  ): Promise<void> {
-    const now = Date.now();
-    const { GLOBAL_PER_SECOND, PER_WEBHOOK_PER_MINUTE } =
-      APP_CONSTANTS.DISCORD.API.RATE_LIMITS;
-
-    const lastGlobalSend = this.globalLastSendAt;
-    const timeSinceLastGlobal = now - lastGlobalSend;
-    const globalWaitTime = Math.max(
-      0,
-      1000 / GLOBAL_PER_SECOND - timeSinceLastGlobal,
-    );
-
-    const lastWebhookSend = this.webhookLastSendAt.get(webhookId) ?? 0;
-    const timeSinceLastWebhook = now - lastWebhookSend;
-    const webhookWaitTime = Math.max(
-      0,
-      (60 * 1000) / PER_WEBHOOK_PER_MINUTE - timeSinceLastWebhook,
-    );
-
-    // More restrictive wait time applies
-    const waitTime = Math.max(globalWaitTime, webhookWaitTime);
-
-    if (waitTime > 0) {
-      LoggerUtils.debugDev(
-        NotificationService.name,
-        `Rate limit wait: ${waitTime.toFixed(2)}ms for webhook ${webhookId} (global: ${globalWaitTime.toFixed(2)}ms, webhook: ${webhookWaitTime.toFixed(2)}ms)`,
-      );
-      await this.waitWithAbort(waitTime, abortSignal);
-    }
-  }
-
-  /**
-   * Updates the rate limit timestamps in Redis.
-   * @param webhookId The ID of the webhook to update the rate limit for.
-   */
-  private async updateRateLimitTimestamp(webhookId: number): Promise<void> {
-    const now = Date.now();
-    this.globalLastSendAt = now;
-    this.webhookLastSendAt.set(webhookId, now);
-
-    await Promise.all([
-      this.cacheService.setNumber(
-        this.RATE_LIMIT_KEYS.GLOBAL,
-        now,
-        this.RATE_LIMIT_TTL_SECONDS.GLOBAL,
-      ),
-      this.cacheService.setNumber(
-        this.RATE_LIMIT_KEYS.WEBHOOK(webhookId),
-        now,
-        this.RATE_LIMIT_TTL_SECONDS.WEBHOOK,
-      ),
-    ]);
-  }
-
-  /**
-   * Hydrates the rate limit state from Redis.
-   * This ensures that the service has the latest rate limit timestamps.
-   */
-  private async hydrateRateLimitState(): Promise<void> {
-    if (this.isRateLimitStateHydrated) {
-      return;
-    }
-
-    const globalLastSend = await this.cacheService.getNumber(
-      this.RATE_LIMIT_KEYS.GLOBAL,
-    );
-
-    this.globalLastSendAt = globalLastSend ?? 0;
-    this.isRateLimitStateHydrated = true;
-  }
-
-  /**
-   * Waits for the specified duration, with support for aborting via an AbortSignal.
-   * @param ms The duration to wait in milliseconds.
-   * @param abortSignal Optional AbortSignal to cancel the wait.
-   * @returns A promise that resolves after the wait or rejects if aborted.
-   */
-  private waitWithAbort(ms: number, abortSignal?: AbortSignal): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (abortSignal?.aborted) {
-        reject(new Error('Notification batch aborted'));
-        return;
-      }
-
-      const timeoutId = setTimeout(() => {
-        abortSignal?.removeEventListener('abort', onAbort);
-        resolve();
-      }, ms);
-
-      const onAbort = () => {
-        clearTimeout(timeoutId);
-        abortSignal?.removeEventListener('abort', onAbort);
-        reject(new Error('Notification batch aborted'));
-      };
-
-      abortSignal?.addEventListener('abort', onAbort, { once: true });
-    });
-  }
-
-  /**
    * Clears the permanent failure flag for a webhook when it is deleted.
    * @param webhookId The ID of the webhook to clear the flag for.
    */
   clearPermanentFailureFlag(webhookId: number): void {
     this.permanentlyFailedWebhooks.delete(webhookId);
-    this.webhookLastSendAt.delete(webhookId);
-
-    void this.cacheService.deleteKey(this.RATE_LIMIT_KEYS.WEBHOOK(webhookId));
+    this.rateLimitAdmission.clearWebhook(webhookId);
 
     LoggerUtils.debugDev(
       NotificationService.name,

@@ -640,7 +640,7 @@ export class NoticeArchiveArtifactSupport {
     return { scanned, passed, failed, skipped };
   }
 
-  private async getScreenshotByNoticeNum(
+  async getScreenshotByNoticeNum(
     noticeNum: number,
   ): Promise<{ blob: Buffer; format: string } | null> {
     const row = await this.archiveRepository.findOne({

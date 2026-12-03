@@ -87,3 +87,77 @@ describe('DiscussionsRateLimitService', () => {
     );
   });
 });
+
+it('admits only one overlapping request at the last available write slot', async () => {
+  let count = 9;
+  const cacheService = {
+    getNumber: jest.fn(async () => count),
+    setNumber: jest.fn(async (_key: string, value: number) => {
+      count = value;
+    }),
+  };
+  const service = new DiscussionsRateLimitService(cacheService as never);
+  const results = await Promise.allSettled([
+    service.assertAllowed(createRequest('123.45.67.89'), 'write'),
+    service.assertAllowed(createRequest('123.45.67.89'), 'write'),
+  ]);
+  expect(
+    results.filter((result) => result.status === 'fulfilled'),
+  ).toHaveLength(1);
+  const denied = results.find((result) => result.status === 'rejected');
+  expect(denied?.status === 'rejected' && denied.reason).toBeInstanceOf(
+    DiscussionRateLimitException,
+  );
+  expect(cacheService.setNumber).toHaveBeenCalledTimes(1);
+  expect(count).toBe(10);
+});
+
+it('does not serialize independent read scopes behind a stalled bucket', async () => {
+  let release!: (value: number) => void;
+  const blocked = new Promise<number>((resolve) => {
+    release = resolve;
+  });
+  const cacheService = {
+    getNumber: jest.fn(async (key: string) =>
+      key.includes(':thread-detail:') ? blocked : 0,
+    ),
+    setNumber: jest.fn().mockResolvedValue(undefined),
+  };
+  const service = new DiscussionsRateLimitService(cacheService as never);
+  const first = service.assertAllowed(
+    createRequest('123.45.67.89'),
+    'read',
+    'thread-detail',
+  );
+  try {
+    await service.assertAllowed(
+      createRequest('123.45.67.89'),
+      'read',
+      'all-threads',
+    );
+    expect(cacheService.setNumber).toHaveBeenCalledWith(
+      expect.stringContaining(':all-threads:'),
+      1,
+      60_000,
+    );
+  } finally {
+    release(0);
+    await first;
+  }
+});
+
+it('releases a failed admission so the same bucket can be retried', async () => {
+  const failure = new Error('Fixture cache failure');
+  const cacheService = {
+    getNumber: jest.fn().mockRejectedValueOnce(failure).mockResolvedValue(0),
+    setNumber: jest.fn().mockResolvedValue(undefined),
+  };
+  const service = new DiscussionsRateLimitService(cacheService as never);
+  await expect(
+    service.assertAllowed(createRequest('123.45.67.89'), 'write'),
+  ).rejects.toBe(failure);
+  await expect(
+    service.assertAllowed(createRequest('123.45.67.89'), 'write'),
+  ).resolves.toBeUndefined();
+  expect(cacheService.setNumber).toHaveBeenCalledTimes(1);
+});

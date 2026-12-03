@@ -1,3 +1,4 @@
+import { getChangeNotificationCategory } from './notification-helpers';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { WebhookService } from '../webhook/webhook.service';
 import {
@@ -479,10 +480,7 @@ export class NotificationBatchService implements OnModuleDestroy {
     // also has isDone changed from false->true, which would otherwise hit
     // both noticePeriodEnded and sourceDeleted paths).
     const sourceDeletedPayloads = payloads.filter(
-      (payload) =>
-        payload.source === 'archive:source-missing' ||
-        (payload.changedFields.includes('lifecycleStatus') &&
-          payload.changedFields.includes('sourceDeletedAt')),
+      (payload) => getChangeNotificationCategory(payload) === 'deleted',
     );
     const isSourceDeletedNum = new Set(
       sourceDeletedPayloads.map((p) => p.noticeNum),
@@ -492,20 +490,17 @@ export class NotificationBatchService implements OnModuleDestroy {
 
     const noticePeriodEndedPayloads = payloads.filter(
       (payload) =>
-        payload.changedFields.includes('isDone') && !isSourceDeleted(payload),
+        getChangeNotificationCategory(payload) === 'ended' &&
+        !isSourceDeleted(payload),
     );
     const nsmToPalTransitionPayloads = payloads.filter(
       (payload) =>
-        !payload.changedFields.includes('isDone') &&
-        payload.source !== 'archive:source-missing' &&
-        payload.isNsmToPalTransition === true &&
+        getChangeNotificationCategory(payload) === 'transition' &&
         !isSourceDeleted(payload),
     );
     const regularPayloads = payloads.filter(
       (payload) =>
-        !payload.changedFields.includes('isDone') &&
-        payload.source !== 'archive:source-missing' &&
-        payload.isNsmToPalTransition !== true &&
+        getChangeNotificationCategory(payload) === 'regular' &&
         !isSourceDeleted(payload),
     );
 
@@ -535,373 +530,174 @@ export class NotificationBatchService implements OnModuleDestroy {
     > = [];
 
     if (regularPayloads.length > 0) {
-      if (regularPayloads.length > 1) {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const uniqueNoticeCount = new Set(
-            regularPayloads.map((payload) => payload.noticeNum),
-          ).size;
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordChangeDigestNotificationBatch(
-                  regularPayloads,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${regularPayloads.length} events across ${uniqueNoticeCount} notices`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeDigestBatch(
-                regularPayloads,
-                subscriptions,
-                { ended: false },
-              ),
-          );
-
-          return {
-            noticeNum: regularPayloads[0].noticeNum,
-            subject: `변경 ${regularPayloads.length}건 요약`,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-            aggregatedEventCount: regularPayloads.length,
-            aggregatedNoticeCount: uniqueNoticeCount,
-          };
-        });
-      } else {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const payload = regularPayloads[0];
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordChangeNotificationBatch(
-                  payload,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${payload.noticeNum}:${payload.subject}`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeBatch(
-                payload,
-                subscriptions,
-              ),
-          );
-
-          return {
-            noticeNum: payload.noticeNum,
-            subject: payload.subject,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-          };
-        });
-      }
+      jobs.push((abortSignal) =>
+        this.executeChangeCategory(
+          'regular',
+          regularPayloads,
+          activeWebhooks,
+          activePushSubscriptions,
+          abortSignal,
+        ),
+      );
     }
 
     if (noticePeriodEndedPayloads.length > 0) {
-      if (noticePeriodEndedPayloads.length > 1) {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const uniqueNoticeCount = new Set(
-            noticePeriodEndedPayloads.map((payload) => payload.noticeNum),
-          ).size;
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordNoticePeriodEndedDigestBatch(
-                  noticePeriodEndedPayloads,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${noticePeriodEndedPayloads.length} ended events across ${uniqueNoticeCount} notices`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeDigestBatch(
-                noticePeriodEndedPayloads,
-                subscriptions,
-                { ended: true },
-              ),
-          );
-
-          return {
-            noticeNum: noticePeriodEndedPayloads[0].noticeNum,
-            subject: `입법예고 종료 ${noticePeriodEndedPayloads.length}건 요약`,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-            aggregatedEventCount: noticePeriodEndedPayloads.length,
-            aggregatedNoticeCount: uniqueNoticeCount,
-          };
-        });
-      } else {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const payload = noticePeriodEndedPayloads[0];
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordNoticePeriodEndedBatch(
-                  payload,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${payload.noticeNum}:${payload.subject}`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeBatch(
-                payload,
-                subscriptions,
-              ),
-          );
-
-          return {
-            noticeNum: payload.noticeNum,
-            subject: payload.subject,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-          };
-        });
-      }
+      jobs.push((abortSignal) =>
+        this.executeChangeCategory(
+          'ended',
+          noticePeriodEndedPayloads,
+          activeWebhooks,
+          activePushSubscriptions,
+          abortSignal,
+        ),
+      );
     }
 
     if (nsmToPalTransitionPayloads.length > 0) {
-      if (nsmToPalTransitionPayloads.length > 1) {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const uniqueNoticeCount = new Set(
-            nsmToPalTransitionPayloads.map((payload) => payload.noticeNum),
-          ).size;
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordNsmToPalTransitionDigestBatch(
-                  nsmToPalTransitionPayloads,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${nsmToPalTransitionPayloads.length} nsm-to-pal transitions across ${uniqueNoticeCount} notices`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeDigestBatch(
-                nsmToPalTransitionPayloads,
-                subscriptions,
-                { ended: false, nsmToPalTransition: true },
-              ),
-          );
-
-          return {
-            noticeNum: nsmToPalTransitionPayloads[0].noticeNum,
-            subject: `국회 입법예고로 이관 ${nsmToPalTransitionPayloads.length}건 요약`,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-            aggregatedEventCount: nsmToPalTransitionPayloads.length,
-            aggregatedNoticeCount: uniqueNoticeCount,
-          };
-        });
-      } else {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const payload = nsmToPalTransitionPayloads[0];
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordNsmToPalTransitionBatch(
-                  payload,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${payload.noticeNum}:${payload.subject}`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeBatch(
-                payload,
-                subscriptions,
-              ),
-          );
-
-          return {
-            noticeNum: payload.noticeNum,
-            subject: payload.subject,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-          };
-        });
-      }
+      jobs.push((abortSignal) =>
+        this.executeChangeCategory(
+          'transition',
+          nsmToPalTransitionPayloads,
+          activeWebhooks,
+          activePushSubscriptions,
+          abortSignal,
+        ),
+      );
     }
 
     if (sourceDeletedPayloads.length > 0) {
-      if (sourceDeletedPayloads.length > 1) {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const uniqueNoticeCount = new Set(
-            sourceDeletedPayloads.map((payload) => payload.noticeNum),
-          ).size;
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordSourceDeletedDigestBatch(
-                  sourceDeletedPayloads,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${sourceDeletedPayloads.length} source-deleted events across ${uniqueNoticeCount} notices`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeDigestBatch(
-                sourceDeletedPayloads,
-                subscriptions,
-                { ended: false, sourceDeleted: true },
-              ),
-          );
-
-          return {
-            noticeNum: sourceDeletedPayloads[0].noticeNum,
-            subject: `법률안 무효화(삭제) ${sourceDeletedPayloads.length}건 요약`,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-            aggregatedEventCount: sourceDeletedPayloads.length,
-            aggregatedNoticeCount: uniqueNoticeCount,
-          };
-        });
-      } else {
-        jobs.push(async (abortSignal: AbortSignal) => {
-          const payload = sourceDeletedPayloads[0];
-          const { successCount, failedCount, deactivated, temporaryFailures } =
-            await this.dispatchToWebhooks(
-              activeWebhooks,
-              (webhooks) =>
-                this.notificationService.sendDiscordSourceDeletedBatch(
-                  payload,
-                  webhooks,
-                  abortSignal,
-                ),
-              {
-                itemLabel: `${payload.noticeNum}:${payload.subject}`,
-                itemType: 'change',
-              },
-            );
-
-          const webPushDispatch = await this.dispatchToWebPush(
-            activePushSubscriptions,
-            (subscriptions) =>
-              this.webPushNotificationService.sendChangeBatch(
-                payload,
-                subscriptions,
-              ),
-          );
-
-          return {
-            noticeNum: payload.noticeNum,
-            subject: payload.subject,
-            totalWebhooks: activeWebhooks.length,
-            totalPushSubscriptions: webPushDispatch.targetCount,
-            successCount,
-            failedCount,
-            deactivated,
-            temporaryFailures,
-            webPushSuccessCount: webPushDispatch.successCount,
-            webPushFailedCount: webPushDispatch.failedCount,
-            webPushDeactivatedCount: webPushDispatch.deactivatedCount,
-          };
-        });
-      }
+      jobs.push((abortSignal) =>
+        this.executeChangeCategory(
+          'deleted',
+          sourceDeletedPayloads,
+          activeWebhooks,
+          activePushSubscriptions,
+          abortSignal,
+        ),
+      );
     }
 
     return this.batchProcessingService.executeBatch<ChangeNotificationJobResult>(
       jobs,
       { ...options, label: 'change_notification_batch' },
     );
+  }
+
+  private async executeChangeCategory(
+    category: 'regular' | 'ended' | 'transition' | 'deleted',
+    payloads: ChangeNotificationPayload[],
+    activeWebhooks: Awaited<ReturnType<WebhookService['findAll']>>,
+    activePushSubscriptions: WebPushSubscription[],
+    abortSignal: AbortSignal,
+  ): Promise<ChangeNotificationJobResult> {
+    let sendSingle: NotificationService['sendDiscordChangeNotificationBatch'];
+    let sendDigest: NotificationService['sendDiscordChangeDigestNotificationBatch'];
+    let subjectPrefix: string;
+    let eventLabel: string;
+    let pushOptions: Parameters<
+      WebPushNotificationService['sendChangeDigestBatch']
+    >[2];
+
+    switch (category) {
+      case 'regular':
+        sendSingle = (...args) =>
+          this.notificationService.sendDiscordChangeNotificationBatch(...args);
+        sendDigest = (...args) =>
+          this.notificationService.sendDiscordChangeDigestNotificationBatch(
+            ...args,
+          );
+        subjectPrefix = '변경';
+        eventLabel = 'events';
+        pushOptions = { ended: false };
+        break;
+      case 'ended':
+        sendSingle = (...args) =>
+          this.notificationService.sendDiscordNoticePeriodEndedBatch(...args);
+        sendDigest = (...args) =>
+          this.notificationService.sendDiscordNoticePeriodEndedDigestBatch(
+            ...args,
+          );
+        subjectPrefix = '입법예고 종료';
+        eventLabel = 'ended events';
+        pushOptions = { ended: true };
+        break;
+      case 'transition':
+        sendSingle = (...args) =>
+          this.notificationService.sendDiscordNsmToPalTransitionBatch(...args);
+        sendDigest = (...args) =>
+          this.notificationService.sendDiscordNsmToPalTransitionDigestBatch(
+            ...args,
+          );
+        subjectPrefix = '국회 입법예고로 이관';
+        eventLabel = 'nsm-to-pal transitions';
+        pushOptions = { ended: false, nsmToPalTransition: true };
+        break;
+      case 'deleted':
+        sendSingle = (...args) =>
+          this.notificationService.sendDiscordSourceDeletedBatch(...args);
+        sendDigest = (...args) =>
+          this.notificationService.sendDiscordSourceDeletedDigestBatch(...args);
+        subjectPrefix = '법률안 무효화(삭제)';
+        eventLabel = 'source-deleted events';
+        pushOptions = { ended: false, sourceDeleted: true };
+        break;
+    }
+
+    const payload = payloads[0];
+    const isDigest = payloads.length > 1;
+    const uniqueNoticeCount = isDigest
+      ? new Set(payloads.map((item) => item.noticeNum)).size
+      : 1;
+    const { successCount, failedCount, deactivated, temporaryFailures } =
+      await this.dispatchToWebhooks(
+        activeWebhooks,
+        (webhooks) =>
+          isDigest
+            ? sendDigest(payloads, webhooks, abortSignal)
+            : sendSingle(payload, webhooks, abortSignal),
+        {
+          itemLabel: isDigest
+            ? `${payloads.length} ${eventLabel} across ${uniqueNoticeCount} notices`
+            : `${payload.noticeNum}:${payload.subject}`,
+          itemType: 'change',
+        },
+      );
+    const webPushDispatch = await this.dispatchToWebPush(
+      activePushSubscriptions,
+      (subscriptions) =>
+        isDigest
+          ? this.webPushNotificationService.sendChangeDigestBatch(
+              payloads,
+              subscriptions,
+              pushOptions,
+            )
+          : this.webPushNotificationService.sendChangeBatch(
+              payload,
+              subscriptions,
+            ),
+    );
+
+    return {
+      noticeNum: payload.noticeNum,
+      subject: isDigest
+        ? `${subjectPrefix} ${payloads.length}건 요약`
+        : payload.subject,
+      totalWebhooks: activeWebhooks.length,
+      totalPushSubscriptions: webPushDispatch.targetCount,
+      successCount,
+      failedCount,
+      deactivated,
+      temporaryFailures,
+      webPushSuccessCount: webPushDispatch.successCount,
+      webPushFailedCount: webPushDispatch.failedCount,
+      webPushDeactivatedCount: webPushDispatch.deactivatedCount,
+      ...(isDigest
+        ? {
+            aggregatedEventCount: payloads.length,
+            aggregatedNoticeCount: uniqueNoticeCount,
+          }
+        : {}),
+    };
   }
 
   private async dispatchToWebhooks(

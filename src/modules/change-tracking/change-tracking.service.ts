@@ -1,3 +1,4 @@
+import { buildFtsMatchQuery } from '../../utils/fts-query.utils';
 import {
   BadRequestException,
   Injectable,
@@ -230,26 +231,6 @@ export class ChangeTrackingService implements OnModuleDestroy {
   private notificationCollectionDepth = 0;
   private notificationSuppressionDepth = 0;
   private sqliteAppendQueue: Promise<void> = Promise.resolve();
-
-  private buildFtsMatchQuery(search: string): string | null {
-    const terms = search
-      .trim()
-      .split(/\s+/)
-      .map((term) =>
-        term
-          .replace(/["'`]/g, ' ')
-          .replace(/[^\p{L}\p{N}_-]/gu, ' ')
-          .trim(),
-      )
-      .filter((term) => term.length > 0)
-      .map((term) => `"${term}"*`);
-
-    if (terms.length === 0) {
-      return null;
-    }
-
-    return terms.join(' AND ');
-  }
 
   constructor(
     @InjectRepository(NoticeChangeEvent)
@@ -1342,7 +1323,7 @@ export class ChangeTrackingService implements OnModuleDestroy {
 
     if (normalizedSearch.length > 0) {
       const searchPattern = `%${normalizedSearch}%`;
-      const ftsQuery = this.buildFtsMatchQuery(normalizedSearch);
+      const ftsQuery = buildFtsMatchQuery(normalizedSearch);
 
       if (this.noticeArchiveRepository) {
         const subjectSubQuery = ftsQuery

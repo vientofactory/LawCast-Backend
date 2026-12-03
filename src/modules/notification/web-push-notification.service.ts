@@ -6,7 +6,10 @@ import { delayMs } from '../../utils/async-delay.utils';
 import { type ChangeNotificationPayload } from './notification.service';
 import { WebPushSubscription } from './web-push-subscription.entity';
 import { WebPushSubscriptionService } from './web-push-subscription.service';
-import { buildFrontendUrl } from './notification-helpers';
+import {
+  buildFrontendUrl,
+  getChangeNotificationCategory,
+} from './notification-helpers';
 
 export enum WebPushUrgency {
   VERY_LOW = 'very-low',
@@ -145,7 +148,6 @@ export class WebPushNotificationService {
     payload: ChangeNotificationPayload,
     subscriptions: WebPushSubscription[],
   ): Promise<WebPushDispatchSummary> {
-    const isDoneChanged = payload.changedFields.includes('isDone');
     const url =
       payload.eventHeight && payload.eventHeight > 1
         ? buildFrontendUrl(this.frontendUrls, `/notices/${payload.noticeNum}`, {
@@ -157,24 +159,27 @@ export class WebPushNotificationService {
             timeline: 'true',
           });
 
-    const isSourceDeleted =
-      payload.source === 'archive:source-missing' ||
-      (payload.changedFields.includes('lifecycleStatus') &&
-        payload.changedFields.includes('sourceDeletedAt'));
-    const title = isDoneChanged
-      ? '입법예고 기간 종료 감지'
-      : isSourceDeleted
-        ? '법률안 무효화(삭제) 감지'
-        : payload.isNsmToPalTransition
-          ? '국회 입법예고로 이관 감지'
-          : '입법예고 변경 감지';
-    const type = isDoneChanged
-      ? 'notice_period_ended'
-      : isSourceDeleted
-        ? 'notice_source_deleted'
-        : payload.isNsmToPalTransition
-          ? 'notice_nsm_to_pal_transition'
-          : 'notice_changed';
+    const category = getChangeNotificationCategory(payload);
+    let title: string;
+    let type: string;
+    switch (category) {
+      case 'deleted':
+        title = '법률안 무효화(삭제) 감지';
+        type = 'notice_source_deleted';
+        break;
+      case 'ended':
+        title = '입법예고 기간 종료 감지';
+        type = 'notice_period_ended';
+        break;
+      case 'transition':
+        title = '국회 입법예고로 이관 감지';
+        type = 'notice_nsm_to_pal_transition';
+        break;
+      case 'regular':
+        title = '입법예고 변경 감지';
+        type = 'notice_changed';
+        break;
+    }
 
     return this.sendBatch(
       subscriptions,

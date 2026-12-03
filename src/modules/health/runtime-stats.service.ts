@@ -45,6 +45,8 @@ export class RuntimeStatsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RuntimeStatsService.name);
   private eventLoopStats: EventLoopDelayStats | null = null;
   private intervalId: NodeJS.Timeout | null = null;
+  private eventLoopMonitor: ReturnType<typeof monitorEventLoopDelay> | null =
+    null;
   private readonly measurementInterval = 2000;
   private transparencyInFlight: Promise<TransparencyStats> | null = null;
 
@@ -68,11 +70,15 @@ export class RuntimeStatsService implements OnModuleInit, OnModuleDestroy {
       clearInterval(this.intervalId);
       this.intervalId = null;
     }
+    this.eventLoopMonitor?.disable();
+    this.eventLoopMonitor = null;
   }
 
   private startEventLoopMonitor() {
+    if (this.eventLoopMonitor) return;
     const h = monitorEventLoopDelay({ resolution: 20 });
     h.enable();
+    this.eventLoopMonitor = h;
     this.intervalId = setInterval(() => {
       this.eventLoopStats = {
         min: Math.round(h.min / 1e6),

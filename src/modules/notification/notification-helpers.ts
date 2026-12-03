@@ -1,3 +1,5 @@
+import { type ChangeNotificationPayload } from './notification.service';
+
 export function findPrimaryFrontendUrl(
   frontendUrls: string[] | undefined,
 ): string | null {
@@ -28,4 +30,19 @@ export function buildFrontendUrl(
 
   const hash = fragment ? `#${encodeURIComponent(fragment)}` : '';
   return `${normalizedBaseUrl}${normalizedPath}${queryString}${hash}`;
+}
+
+/** Deletion wins over ending/transition flags on the same change event. */
+export function getChangeNotificationCategory(
+  payload: ChangeNotificationPayload,
+): 'regular' | 'ended' | 'transition' | 'deleted' {
+  if (
+    payload.source === 'archive:source-missing' ||
+    (payload.changedFields.includes('lifecycleStatus') &&
+      payload.changedFields.includes('sourceDeletedAt'))
+  ) {
+    return 'deleted';
+  }
+  if (payload.changedFields.includes('isDone')) return 'ended';
+  return payload.isNsmToPalTransition === true ? 'transition' : 'regular';
 }

@@ -20,6 +20,12 @@ import { type CachedNotice } from '../../types/cache.types';
 import { type INsmBillItem } from 'pal-crawl';
 import { fetchHtmlPage } from '../../utils/http-fetch.utils';
 import { computeSha256 } from '../notice/notice-archive.helpers';
+import { DataSource } from 'typeorm';
+import { migrations } from '../../migrations';
+import { NoticeArchive } from '../notice/notice-archive.entity';
+import { NoticeArchiveSnapshotState } from '../notice/notice-archive-summary-state.entity';
+import { NoticeArchiveIntegrityCheck } from '../notice/notice-archive-integrity-check.entity';
+import { NoticeArchiveIntegrityState } from '../notice/notice-archive-integrity-state.entity';
 
 jest.mock('../../utils/http-fetch.utils', () => ({
   fetchHtmlPage: jest.fn(),
@@ -866,14 +872,96 @@ describe('ArchiveOrchestratorService', () => {
       );
     });
 
-    it('forwards the requested limit to the deficiency query', async () => {
-      setTargets({});
+    it.each([
+      [5, 5],
+      [30, 20],
+    ])(
+      'forwards limit=%s with the actual NSM attempt budget=%s to candidate selection',
+      async (limit, nsmLimit) => {
+        setTargets({});
+        await service.backfillMissingSnapshotArtifacts(limit);
+        expect(
+          noticeArchiveService.getNoticesWithMissingSnapshotArtifacts,
+        ).toHaveBeenCalledWith(limit, nsmLimit);
+      },
+    );
 
-      await service.backfillMissingSnapshotArtifacts(30);
-
-      expect(
-        noticeArchiveService.getNoticesWithMissingSnapshotArtifacts,
-      ).toHaveBeenCalledWith(30);
+    it('rotates actual SQLite candidates past the first NSM attempt batch when every capture fails', async () => {
+      const db = new DataSource({
+        type: 'better-sqlite3',
+        database: ':memory:',
+        migrations,
+        entities: [
+          NoticeArchive,
+          NoticeArchiveSnapshotState,
+          NoticeArchiveIntegrityCheck,
+          NoticeArchiveIntegrityState,
+        ],
+      });
+      const previousEnabled = process.env.CRAWLING_NSM_ENABLED;
+      process.env.CRAWLING_NSM_ENABLED = 'true';
+      try {
+        await db.initialize();
+        await db.runMigrations({ transaction: 'all' });
+        await db.getRepository(NoticeArchive).save(
+          Array.from({ length: 200 }, (_, index) => ({
+            noticeNum: 2200001 + index,
+            subject: 'Fixture bill',
+            proposerCategory: '의원',
+            committee: 'Fixture',
+            assemblyLink: 'https://example.test/fixture',
+          })),
+        );
+        const archive = new NoticeArchiveService(
+          db.getRepository(NoticeArchive),
+          db.getRepository(NoticeArchiveSnapshotState),
+          {
+            getLatestFieldValues: async (nums: number[]) =>
+              new Map(nums.map((num) => [num, null])),
+          } as never,
+          undefined,
+          db.getRepository(NoticeArchiveIntegrityCheck),
+          db.getRepository(NoticeArchiveIntegrityState),
+        );
+        const selection = jest.spyOn(
+          archive,
+          'getNoticesWithMissingSnapshotArtifacts',
+        );
+        const attempts: number[] = [];
+        (
+          crawlingCoreService.captureNsmDetailFull as jest.Mock
+        ).mockImplementation(async (billNo: string) => {
+          attempts.push(Number(billNo));
+          throw new Error('Fixture capture failure');
+        });
+        const actual = new ArchiveOrchestratorService(
+          {} as never,
+          archive,
+          crawlingCoreService,
+          discordBridgeService,
+        );
+        const runs = [];
+        for (let index = 0; index < 3; index++)
+          runs.push(await actual.backfillMissingSnapshotArtifacts(200));
+        expect(runs.map((run) => [run.nsmScanned, run.failed])).toEqual([
+          [20, 20],
+          [20, 20],
+          [20, 20],
+        ]);
+        expect(attempts).toEqual(
+          Array.from({ length: 60 }, (_, index) => 2200200 - index),
+        );
+        expect(new Set(attempts).size).toBe(60);
+        expect(selection).toHaveBeenCalledTimes(3);
+        expect(selection).toHaveBeenNthCalledWith(1, 200, 20);
+        expect(selection).toHaveBeenNthCalledWith(2, 200, 20);
+        expect(await db.getRepository(NoticeArchive).count()).toBe(200);
+      } finally {
+        if (db.isInitialized) await db.destroy();
+        if (previousEnabled === undefined)
+          delete process.env.CRAWLING_NSM_ENABLED;
+        else process.env.CRAWLING_NSM_ENABLED = previousEnabled;
+      }
     });
 
     it('ignores a concurrent run instead of double-capturing', async () => {
