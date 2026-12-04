@@ -1,3 +1,4 @@
+import { NoticeChangeSource } from '../change-tracking/notice-change-source.enum';
 import { WebPushNotificationService } from './web-push-notification.service';
 import { WebPushSubscription } from './web-push-subscription.entity';
 
@@ -389,4 +390,68 @@ describe('WebPushNotificationService', () => {
       'http://localhost:5173/notices/303/discussions/12#res-2',
     );
   });
+
+  it.each([
+    {
+      changedFields: ['isDone'],
+      source: NoticeChangeSource.ARCHIVE_SOURCE_MISSING,
+      transition: false,
+      title: '법률안 무효화(삭제) 감지',
+      type: 'notice_source_deleted',
+    },
+    {
+      changedFields: ['isDone', 'lifecycleStatus', 'sourceDeletedAt'],
+      source: NoticeChangeSource.ARCHIVE_UPSERT,
+      transition: true,
+      title: '법률안 무효화(삭제) 감지',
+      type: 'notice_source_deleted',
+    },
+    {
+      changedFields: ['isDone'],
+      source: NoticeChangeSource.ARCHIVE_UPSERT,
+      transition: true,
+      title: '입법예고 기간 종료 감지',
+      type: 'notice_period_ended',
+    },
+    {
+      changedFields: ['contentId'],
+      source: NoticeChangeSource.ARCHIVE_UPSERT,
+      transition: true,
+      title: '국회 입법예고로 이관 감지',
+      type: 'notice_nsm_to_pal_transition',
+    },
+    {
+      changedFields: ['subject'],
+      source: NoticeChangeSource.ARCHIVE_UPSERT,
+      transition: false,
+      title: '입법예고 변경 감지',
+      type: 'notice_changed',
+    },
+  ])(
+    'keeps single push category precedence for $type with $changedFields',
+    async ({ changedFields, source, transition, title, type }) => {
+      const { service } = createService();
+      const sendNotification = jest.fn().mockResolvedValue(undefined);
+      (service as any).webPushClient = {
+        setVapidDetails: jest.fn(),
+        sendNotification,
+      };
+      await service.sendChangeBatch(
+        {
+          noticeNum: 2200001,
+          subject: 'Fixture',
+          eventType: 'updated',
+          changedFields,
+          source,
+          eventHash: 'fixture',
+          isNsmToPalTransition: transition,
+        },
+        [mockSubscription(1)],
+      );
+      expect(JSON.parse(sendNotification.mock.calls[0][1])).toMatchObject({
+        title,
+        data: { type, noticeNum: 2200001, changedFields },
+      });
+    },
+  );
 });

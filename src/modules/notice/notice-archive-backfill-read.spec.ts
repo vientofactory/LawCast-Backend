@@ -1,3 +1,4 @@
+import { NoticeArchiveSummaryBackfillReader } from './notice-archive-summary-backfill.reader';
 import { DataSource } from 'typeorm';
 import { migrations } from '../../migrations';
 import {
@@ -78,11 +79,13 @@ describe('summary-backfill ID-page hydration with real SQLite', () => {
   });
 
   it('seeks the unique ID index and excludes inactive and missing archives without shortening the cursor', async () => {
-    const page = await (service as any).readSummaryBackfillCursorPage(
-      'not_supported',
-      0,
-      5,
+    const reader = new NoticeArchiveSummaryBackfillReader(
+      db.getRepository(NoticeArchive),
+      db.getRepository(NoticeArchiveSnapshotState),
+      undefined,
+      { warn: jest.fn() },
     );
+    const page = await reader.readCursorPage('not_supported', 0, 5);
     expect(page.cursorCount).toBe(5);
     expect(page.rows.map((row) => row.num)).toEqual([2200001, 2200005]);
     const statement = queries.find((row) =>

@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "strictNullChecks": true,
+    "noImplicitAny": true,
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": ["scripts/run-ci-tests.ts"],
+  "exclude": ["node_modules", "dist"]
+}

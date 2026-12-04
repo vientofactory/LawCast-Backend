@@ -17,7 +17,7 @@ export class CacheService implements OnModuleDestroy {
   private readonly logger = LoggerUtils.getContextLogger(CacheService.name);
   private readonly MAX_CACHE_SIZE = APP_CONSTANTS.CACHE.MAX_SIZE;
   private readonly CACHE_KEYS = APP_CONSTANTS.CACHE.KEYS;
-  private readonly HEALTH_CHECK_TTL_SECONDS = 30;
+  private readonly HEALTH_CHECK_TTL_MS = 30_000;
   private recentNoticesSnapshot: CachedNotice[] | null = null;
   private recentNoticesLoad: Promise<CachedNotice[]> | null = null;
   private snapshotGeneration = 0;
@@ -296,7 +296,7 @@ export class CacheService implements OnModuleDestroy {
       await this.cacheManager.set(
         testKey,
         'performance_test',
-        this.HEALTH_CHECK_TTL_SECONDS,
+        this.HEALTH_CHECK_TTL_MS,
       );
       const retrievedValue = await this.cacheManager.get(testKey);
       await this.cacheManager.del(testKey);
@@ -392,7 +392,7 @@ export class CacheService implements OnModuleDestroy {
    * Sets a numeric value in the cache.
    * @param key The cache key to set.
    * @param value The numeric value to store.
-   * @param ttl The time-to-live (TTL) in seconds. Defaults to 0 (no expiration).
+   * @param ttl The time-to-live (TTL) in milliseconds. Defaults to 0 (no expiration).
    * @returns A promise that resolves when the value is set.
    */
   async setNumber(key: string, value: number, ttl = 0): Promise<void> {
@@ -422,7 +422,7 @@ export class CacheService implements OnModuleDestroy {
    * Stores an arbitrary object value in the cache.
    * @param key The cache key to set.
    * @param value The value to store.
-   * @param ttl The time-to-live (TTL) in seconds. Defaults to 0 (no expiration).
+   * @param ttl The time-to-live (TTL) in milliseconds. Defaults to 0 (no expiration).
    * @returns True when the write succeeded, false otherwise.
    */
   async setObject<T>(key: string, value: T, ttl = 0): Promise<boolean> {

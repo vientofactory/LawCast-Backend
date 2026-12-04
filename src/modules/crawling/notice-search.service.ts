@@ -56,7 +56,13 @@ export class NoticeSearchService {
   ) {}
 
   async searchNotices(query: SearchNoticesQuery): Promise<SearchNoticesResult> {
-    const key = `${query.keyword.trim()}|${(query.proposer || '').trim()}|${query.page}|${query.limit}|${query.includeDone ?? true}`;
+    const key = JSON.stringify([
+      query.keyword.trim(),
+      (query.proposer || '').trim(),
+      query.page,
+      query.limit,
+      query.includeDone ?? true,
+    ]);
 
     const existing = this.inFlight.get(key);
     if (existing) {

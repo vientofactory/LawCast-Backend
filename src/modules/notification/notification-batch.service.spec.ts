@@ -27,6 +27,8 @@ describe('NotificationBatchService (diffchain change batching)', () => {
     sendDiscordNoticePeriodEndedDigestBatch: jest.Mock;
     sendDiscordNsmToPalTransitionBatch: jest.Mock;
     sendDiscordNsmToPalTransitionDigestBatch: jest.Mock;
+    sendDiscordSourceDeletedBatch: jest.Mock;
+    sendDiscordSourceDeletedDigestBatch: jest.Mock;
     clearPermanentFailureFlag: jest.Mock;
   };
   let batchProcessingService: {
@@ -114,6 +116,20 @@ describe('NotificationBatchService (diffchain change batching)', () => {
         >()
         .mockResolvedValue([{ webhookId: 1, success: true }]),
       sendDiscordNsmToPalTransitionDigestBatch: jest
+        .fn<
+          (
+            ...args: any[]
+          ) => Promise<Array<{ webhookId: number; success: boolean }>>
+        >()
+        .mockResolvedValue([{ webhookId: 1, success: true }]),
+      sendDiscordSourceDeletedBatch: jest
+        .fn<
+          (
+            ...args: any[]
+          ) => Promise<Array<{ webhookId: number; success: boolean }>>
+        >()
+        .mockResolvedValue([{ webhookId: 1, success: true }]),
+      sendDiscordSourceDeletedDigestBatch: jest
         .fn<
           (
             ...args: any[]
@@ -754,6 +770,187 @@ describe('NotificationBatchService (diffchain change batching)', () => {
       notificationService.sendDiscordNsmToPalTransitionDigestBatch,
     ).not.toHaveBeenCalled();
     expect(results).toHaveLength(2);
+  });
+
+  it.each([false, true])(
+    'excludes sibling changes regardless of deletion position (%s)',
+    async (deletionFirst) => {
+      const sibling = {
+        ...changes(701, 1)[0],
+        changedFields: ['isDone'],
+        isNsmToPalTransition: true,
+      };
+      const deleted = {
+        ...changes(701, 1)[0],
+        changedFields: ['lifecycleStatus', 'sourceDeletedAt'],
+      };
+      const payloads = deletionFirst ? [deleted, sibling] : [sibling, deleted];
+
+      const results = await service.executeChangeNotificationBatch(payloads);
+
+      expect(
+        notificationService.sendDiscordSourceDeletedBatch,
+      ).toHaveBeenCalledWith(deleted, expect.any(Array), expect.any(Object));
+      expect(
+        notificationService.sendDiscordNoticePeriodEndedBatch,
+      ).not.toHaveBeenCalled();
+      expect(
+        notificationService.sendDiscordNsmToPalTransitionBatch,
+      ).not.toHaveBeenCalled();
+      expect(
+        notificationService.sendDiscordChangeNotificationBatch,
+      ).not.toHaveBeenCalled();
+      expect(webPushNotificationService.sendChangeBatch).toHaveBeenCalledWith(
+        deleted,
+        expect.any(Array),
+      );
+      expect(results).toHaveLength(1);
+      expect(results[0].data).toMatchObject({
+        noticeNum: 701,
+        subject: deleted.subject,
+      });
+      expect(results[0].data).not.toHaveProperty('aggregatedEventCount');
+    },
+  );
+
+  it('preserves four digest routes, category order, event counts and push flags', async () => {
+    const regular = changes(801, 2);
+    regular[1].noticeNum = regular[0].noticeNum;
+    const ended = changes(802, 2).map((payload) => ({
+      ...payload,
+      changedFields: ['isDone'],
+      isNsmToPalTransition: true,
+    }));
+    const transition = changes(804, 2).map((payload) => ({
+      ...payload,
+      isNsmToPalTransition: true,
+    }));
+    const deleted = changes(806, 2).map((payload) => ({
+      ...payload,
+      source: NoticeChangeSource.ARCHIVE_SOURCE_MISSING,
+      changedFields: ['isDone'],
+    }));
+    const results = await service.executeChangeNotificationBatch(
+      [...deleted, ...transition, ...ended, ...regular],
+      { concurrency: 1, label: 'caller-label', batchRunId: 'caller-run' },
+    );
+
+    const routes = [
+      [
+        notificationService.sendDiscordChangeDigestNotificationBatch,
+        regular,
+        { ended: false },
+        '변경 2건 요약',
+        1,
+      ],
+      [
+        notificationService.sendDiscordNoticePeriodEndedDigestBatch,
+        ended,
+        { ended: true },
+        '입법예고 종료 2건 요약',
+        2,
+      ],
+      [
+        notificationService.sendDiscordNsmToPalTransitionDigestBatch,
+        transition,
+        { ended: false, nsmToPalTransition: true },
+        '국회 입법예고로 이관 2건 요약',
+        2,
+      ],
+      [
+        notificationService.sendDiscordSourceDeletedDigestBatch,
+        deleted,
+        { ended: false, sourceDeleted: true },
+        '법률안 무효화(삭제) 2건 요약',
+        2,
+      ],
+    ] as const;
+    expect(results).toHaveLength(4);
+    for (const [
+      index,
+      [send, payloads, flags, subject, noticeCount],
+    ] of routes.entries()) {
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(
+        payloads,
+        expect.any(Array),
+        expect.any(Object),
+      );
+      expect(
+        webPushNotificationService.sendChangeDigestBatch,
+      ).toHaveBeenNthCalledWith(index + 1, payloads, expect.any(Array), flags);
+      expect(results[index].data).toEqual({
+        noticeNum: payloads[0].noticeNum,
+        subject,
+        totalWebhooks: 1,
+        totalPushSubscriptions: 1,
+        successCount: 1,
+        failedCount: 0,
+        deactivated: 0,
+        temporaryFailures: 0,
+        webPushSuccessCount: 1,
+        webPushFailedCount: 0,
+        webPushDeactivatedCount: 0,
+        aggregatedEventCount: 2,
+        aggregatedNoticeCount: noticeCount,
+      });
+    }
+    expect(webPushNotificationService.sendChangeBatch).not.toHaveBeenCalled();
+    expect(batchProcessingService.executeBatch).toHaveBeenCalledWith(
+      expect.any(Array),
+      {
+        concurrency: 1,
+        label: 'change_notification_batch',
+        batchRunId: 'caller-run',
+      },
+    );
+  });
+
+  it('preserves single routes, original subjects and the batch abort signal', async () => {
+    const regular = changes(901, 1)[0];
+    const ended = { ...changes(902, 1)[0], changedFields: ['isDone'] };
+    const transition = { ...changes(903, 1)[0], isNsmToPalTransition: true };
+    const deleted = {
+      ...changes(904, 1)[0],
+      source: NoticeChangeSource.ARCHIVE_SOURCE_MISSING,
+    };
+    const signal = new AbortController().signal;
+    batchProcessingService.executeBatch.mockImplementationOnce(
+      async (...args: any[]) => {
+        const jobs = args[0] as Array<
+          (signal: AbortSignal) => Promise<unknown>
+        >;
+        return Promise.all(jobs.map((job) => job(signal)));
+      },
+    );
+
+    const results = await service.executeChangeNotificationBatch([
+      deleted,
+      ended,
+      transition,
+      regular,
+    ]);
+    const routes = [
+      [notificationService.sendDiscordChangeNotificationBatch, regular],
+      [notificationService.sendDiscordNoticePeriodEndedBatch, ended],
+      [notificationService.sendDiscordNsmToPalTransitionBatch, transition],
+      [notificationService.sendDiscordSourceDeletedBatch, deleted],
+    ] as const;
+    for (const [index, [send, payload]] of routes.entries()) {
+      expect(send).toHaveBeenCalledWith(payload, expect.any(Array), signal);
+      expect(
+        webPushNotificationService.sendChangeBatch,
+      ).toHaveBeenNthCalledWith(index + 1, payload, expect.any(Array));
+      expect(results[index]).toMatchObject({
+        noticeNum: payload.noticeNum,
+        subject: payload.subject,
+      });
+      expect(results[index]).not.toHaveProperty('aggregatedEventCount');
+      expect(results[index]).not.toHaveProperty('aggregatedNoticeCount');
+    }
+    expect(
+      webPushNotificationService.sendChangeDigestBatch,
+    ).not.toHaveBeenCalled();
   });
 
   it('skips web push dispatch when there are no active subscriptions', async () => {

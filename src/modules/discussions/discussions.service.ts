@@ -68,10 +68,7 @@ export interface SanitizedThreadWithNotice extends SanitizedThread {
 
 @Injectable()
 export class DiscussionsService {
-  private readonly idleCloseHours = Math.max(
-    1,
-    Number.parseInt(process.env.DISCUSSION_IDLE_CLOSE_HOURS ?? '24', 10) ?? 24,
-  );
+  private readonly idleCloseHours: number;
 
   constructor(
     @InjectRepository(DiscussionThread)
@@ -83,7 +80,15 @@ export class DiscussionsService {
     private readonly dataSource: DataSource,
     @Optional()
     private readonly discussionNotificationService: DiscussionNotificationService,
-  ) {}
+  ) {
+    const idleCloseHours = Number.parseInt(
+      process.env.DISCUSSION_IDLE_CLOSE_HOURS ?? '24',
+      10,
+    );
+    this.idleCloseHours = Number.isFinite(idleCloseHours)
+      ? Math.max(1, idleCloseHours)
+      : 24;
+  }
 
   async closeIdleThreads(): Promise<number> {
     const cutoff = new Date(Date.now() - this.idleCloseHours * 60 * 60 * 1000);
@@ -95,8 +100,17 @@ export class DiscussionsService {
     });
 
     let closedCount = 0;
-    for (const thread of idleThreads) {
+    for (const candidate of idleThreads) {
       await this.dataSource.transaction(async (manager) => {
+        const thread = await manager.findOne(DiscussionThread, {
+          where: {
+            id: candidate.id,
+            status: DiscussionThreadStatus.OPEN,
+            updatedAt: LessThan(cutoff),
+          },
+        });
+        if (!thread) return;
+
         const lastComment = await manager.findOne(DiscussionComment, {
           where: { threadId: thread.id },
           order: { sequence: 'DESC' },

@@ -1,0 +1,96 @@
+name: Backend validation
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Backend Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.23.4', '24.22.1']
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: backend
+          persist-credentials: false
+      - name: Check out pinned semantic contract
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: vientofactory/semantic-search
+          ref: 4c0e9bbb2b4acec156230d2ae997ed11b07e97bd
+          path: semantic-search
+          persist-credentials: false
+      - name: Check out canonical project policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: vientofactory/lawcast
+          ref: 94242c7eb774e75b018e9cc6872feed331c9f6da
+          path: policy
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm install --global npm@11.13.0
+      - run: npm ci --prefer-offline
+      - run: npm run lint && git diff --exit-code
+      - run: npm run build
+      - name: Validate source guidelines
+        run: python3 ../policy/tools/check-agent-guidelines.py .
+      - name: Validate PR publication contract
+        if: github.event_name == 'pull_request'
+        run: python3 ../policy/tools/check-publication.py --event-file "$GITHUB_EVENT_PATH"
+      - run: npm run test:ci:unit
+      - name: Install matching Chromium and system dependencies
+        env:
+          PUPPETEER_CACHE_DIR: ${{ runner.temp }}/puppeteer
+        run: sudo env "PATH=$PATH" "PUPPETEER_CACHE_DIR=$PUPPETEER_CACHE_DIR" ./node_modules/.bin/puppeteer browsers install chrome --install-deps
+      - name: Run all deterministic integration suites
+        env:
+          PUPPETEER_CACHE_DIR: ${{ runner.temp }}/puppeteer
+        run: npm run test:ci:integration
+      - name: Verify migration against real Redis
+        if: matrix.node == '24.22.1'
+        env:
+          REDIS_SERVER: ${{ github.workspace }}/backend/.github/scripts/ci-redis-server.sh
+        run: npm run test:redis-migration
+      - name: Upload test and coverage evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: backend-node-${{ matrix.node }}
+          path: |
+            backend/artifacts/
+            backend/coverage/
+          retention-days: 7
+
+  required-checks:
+    name: Backend required checks
+    needs: [test]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Require every runtime and validation step
+        env:
+          TESTS: ${{ needs.test.result }}
+        run: test "$TESTS" = success

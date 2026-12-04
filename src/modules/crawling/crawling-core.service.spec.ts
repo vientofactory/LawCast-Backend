@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { APP_CONSTANTS } from '../../config/app.config';
 import { BrowserLeaseManagerService } from './browser-lease-manager.service';
 import {
   CrawlingCoreService,
@@ -78,6 +79,7 @@ describe('CrawlingCoreService', () => {
   };
   let mockNsmLmStsParser: {
     parseDetail: jest.Mock;
+    parseList: jest.Mock;
   };
   let mockLikmsAdapter: {
     getAllPages: jest.Mock;
@@ -157,6 +159,7 @@ describe('CrawlingCoreService', () => {
 
     mockNsmLmStsParser = {
       parseDetail: jest.fn().mockReturnValue({ proposalReason: 'reason' }),
+      parseList: jest.fn(),
     };
 
     mockLikmsAdapter = {
@@ -737,6 +740,208 @@ describe('CrawlingCoreService', () => {
         service.probeNsmDeletedBillAlert('2219776'),
       ).resolves.toBeNull();
       expect(mockFetchHtmlPage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('NSM list browser-fallback progress and budget', () => {
+    let previousSource: string | undefined;
+    let previousEnabled: string | undefined;
+    let visitedPages: number[];
+
+    beforeEach(() => {
+      previousSource = process.env.CRAWLING_NSM_SOURCE;
+      previousEnabled = process.env.CRAWLING_NSM_ENABLED;
+      delete process.env.CRAWLING_NSM_SOURCE;
+      process.env.CRAWLING_NSM_ENABLED = 'true';
+      visitedPages = [];
+      mockPage.goto.mockImplementation(async (url: string) => {
+        visitedPages.push(Number(new URL(url).searchParams.get('pageIndex')));
+        return { status: () => 200 };
+      });
+      mockNsmLmStsParser.parseList.mockImplementation(() => ({
+        items: [{ billNo: String(2200000 + visitedPages.at(-1)!) }],
+        currentPage: visitedPages.at(-1),
+        totalPages: 6,
+      }));
+    });
+
+    afterEach(() => {
+      if (previousSource === undefined) delete process.env.CRAWLING_NSM_SOURCE;
+      else process.env.CRAWLING_NSM_SOURCE = previousSource;
+      if (previousEnabled === undefined)
+        delete process.env.CRAWLING_NSM_ENABLED;
+      else process.env.CRAWLING_NSM_ENABLED = previousEnabled;
+    });
+
+    function installHttpStream(
+      method: 'getAllPages' | 'getAllPendingPages',
+      count: number,
+    ) {
+      (mockNsmLmSts as unknown as Record<string, jest.Mock>)[method] = jest.fn(
+        async function* () {
+          for (let currentPage = 1; currentPage <= count; currentPage++) {
+            yield {
+              items: [{ billNo: String(2200000 + currentPage) }],
+              currentPage,
+              totalPages: 6,
+            };
+          }
+          throw new Error('Invalid response: 307 Temporary Redirect');
+        },
+      );
+    }
+
+    it.each(['all', 'pending'] as const)(
+      'resumes %s after delivered pages and preserves the whole-scan limit',
+      async (mode) => {
+        installHttpStream(
+          mode === 'all' ? 'getAllPages' : 'getAllPendingPages',
+          2,
+        );
+        const options = { delayMs: 0, maxPages: 3, concurrency: 1 };
+        const query = { searchStDtNew: '2026-12-01', pageSize: 20 };
+        const pages = [];
+        const stream =
+          mode === 'all'
+            ? service.getAllNsmPages(query, options)
+            : service.getAllNsmPendingPages(query, options);
+        for await (const page of stream) pages.push(page.currentPage);
+        expect(pages).toEqual([1, 2, 3]);
+        expect(visitedPages).toEqual([3]);
+        const url = new URL(mockPage.goto.mock.calls[0][0]);
+        expect(url.searchParams.get('searchStDtNew')).toBe('2026-12-01');
+        expect(url.searchParams.get('pageSize')).toBe('20');
+        expect(url.searchParams.get('rslRsltNmL')).toBe(
+          mode === 'pending' ? '900101' : null,
+        );
+        expect(mockPage.close).toHaveBeenCalledTimes(1);
+        expect(mockNsmLmSts.closeBrowser).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('does not acquire a browser after the whole-scan page budget is exhausted', async () => {
+      installHttpStream('getAllPages', 3);
+      const pages = [];
+      for await (const page of service.getAllNsmPages(undefined, {
+        delayMs: 0,
+        maxPages: 3,
+      }))
+        pages.push(page.currentPage);
+      expect(pages).toEqual([1, 2, 3]);
+      expect(mockNsmLmSts.initBrowser).not.toHaveBeenCalled();
+      expect(visitedPages).toEqual([]);
+    });
+
+    it('continues an unlimited fallback from the next page through the actual last page', async () => {
+      installHttpStream('getAllPages', 2);
+      const pages = [];
+      for await (const page of service.getAllNsmPages(undefined, {
+        delayMs: 0,
+      }))
+        pages.push(page.currentPage);
+      expect(pages).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(visitedPages).toEqual([3, 4, 5, 6]);
+    });
+
+    it('terminates on an empty fallback page without visiting later pages', async () => {
+      installHttpStream('getAllPages', 2);
+      mockNsmLmStsParser.parseList.mockReturnValue({
+        items: [],
+        totalPages: 6,
+      });
+      const pages = [];
+      for await (const page of service.getAllNsmPages(undefined, {
+        delayMs: 0,
+      }))
+        pages.push(page.currentPage);
+      expect(pages).toEqual([1, 2, 3]);
+      expect(visitedPages).toEqual([3]);
+    });
+
+    it.each([0, -1])(
+      'preserves the upstream first-page minimum for maxPages=%s',
+      async (maxPages) => {
+        installHttpStream('getAllPages', 0);
+        const pages = [];
+        for await (const page of service.getAllNsmPages(undefined, {
+          delayMs: 0,
+          maxPages,
+        }))
+          pages.push(page.currentPage);
+        expect(pages).toEqual([1]);
+        expect(visitedPages).toEqual([1]);
+      },
+    );
+
+    it('uses the upstream integer page-index bound for a fractional page maximum', async () => {
+      installHttpStream('getAllPages', 2);
+      const pages = [];
+      for await (const page of service.getAllNsmPages(undefined, {
+        delayMs: 0,
+        maxPages: 2.5,
+      }))
+        pages.push(page.currentPage);
+      expect(pages).toEqual([1, 2]);
+      expect(visitedPages).toEqual([]);
+    });
+
+    it('closes the page and browser when resumed parsing fails', async () => {
+      installHttpStream('getAllPages', 2);
+      mockNsmLmStsParser.parseList.mockImplementation(() => {
+        throw new Error('parser fixture failure');
+      });
+      const drain = async () => {
+        for await (const _page of service.getAllNsmPages(undefined, {
+          delayMs: 0,
+        })) {
+          // Drain the stream to observe the resumed parser failure.
+        }
+      };
+      await expect(drain()).rejects.toThrow('parser fixture failure');
+      expect(mockPage.close).toHaveBeenCalledTimes(1);
+      expect(mockNsmLmSts.closeBrowser).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['all', 'pending'] as const)(
+      'preserves the negative-retry disable gate for %s scans',
+      async (mode) => {
+        const config = jest.replaceProperty(
+          APP_CONSTANTS.CRAWLING,
+          'MAX_WAITINGROOM_RETRIES',
+          -1,
+        );
+        try {
+          const drain =
+            mode === 'all'
+              ? service.getAllNsmPages()
+              : service.getAllNsmPendingPages();
+          const pages = [];
+          for await (const page of drain) pages.push(page);
+          expect(pages).toEqual([]);
+          expect(mockNsmLmSts.initBrowser).not.toHaveBeenCalled();
+        } finally {
+          config.restore();
+        }
+      },
+    );
+
+    it('retains the source error cause and phase instead of switching on an ordinary HTTP error', async () => {
+      const cause = new Error('fixture upstream outage');
+      (mockNsmLmSts as unknown as Record<string, jest.Mock>).getAllPages =
+        jest.fn(async function* () {
+          yield await Promise.reject(cause);
+        });
+      const drain = async () => {
+        for await (const _page of service.getAllNsmPages()) {
+          // Drain the stream to inspect the source error context.
+        }
+      };
+      await expect(drain()).rejects.toMatchObject({
+        cause,
+        crawlPhase: 'nsm-list',
+        crawlPageIndex: undefined,
+      });
+      expect(mockNsmLmSts.initBrowser).not.toHaveBeenCalled();
     });
   });
 

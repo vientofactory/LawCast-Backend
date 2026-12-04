@@ -345,3 +345,25 @@ export function computeDiff(
     diffSummaryJson: JSON.stringify(summary),
   };
 }
+
+/** Keep append baselines and chain verification on the same legacy value coercion. */
+export function coerceTrackedSnapshotValue(
+  fieldPath: string,
+  value: string | null,
+): unknown {
+  if (value === null) {
+    return null;
+  }
+
+  if (fieldPath === 'num') {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isFinite(parsed) ? parsed : value;
+  }
+
+  if (fieldPath === 'isDone') {
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+  }
+
+  return value;
+}

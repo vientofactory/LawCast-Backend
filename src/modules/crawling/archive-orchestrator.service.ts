@@ -7,7 +7,7 @@ import {
   NoticeArchiveService,
   type ArchiveHttpMetadata,
 } from '../notice/notice-archive.service';
-import { computeSha256 as computeSha256Hex } from '../notice/notice-archive.helpers';
+import { computeSha256 } from '../notice/notice-archive.helpers';
 import {
   CrawlingCoreService,
   NsmBillDeletedError,
@@ -270,6 +270,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
       const targets =
         await this.noticeArchiveService.getNoticesWithMissingSnapshotArtifacts(
           limit,
+          Math.min(limit, NSM_SNAPSHOT_ARTIFACT_BACKFILL_MAX_PER_RUN),
         );
       // A disabled crawler must not have its snapshot artifacts backfilled:
       // skip the matching source's targets so no snapshot write happens for it.
@@ -345,7 +346,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
             nsmTargets[idx].num,
             {
               html,
-              sha256: this.computeSha256(html),
+              sha256: computeSha256(html),
               proposalReason:
                 canonicalizeProposalReason(full.detail?.proposalReason) ?? '',
               proposalSession: full.detail?.session?.trim() || null,
@@ -771,7 +772,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
 
               // HTML / metadata
               sourceHtml = full.html;
-              sourceHtmlSha256 = this.computeSha256(full.html);
+              sourceHtmlSha256 = computeSha256(full.html);
               httpMetadata = {
                 // The page the capture really opened. `notice.link` is the
                 // list's link to the bill, which does not have to be the page
@@ -1076,7 +1077,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
 
       await this.noticeArchiveService.updateNsmHtmlAndDetail(num, {
         html: capturedHtml,
-        sha256: capturedHtml ? this.computeSha256(capturedHtml) : '',
+        sha256: capturedHtml ? computeSha256(capturedHtml) : '',
         proposalReason,
         billNumber,
         proposer,
@@ -1550,13 +1551,6 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
   }
 
   /**
-   * Computes SHA-256 hash for archived HTML payloads.
-   */
-  private computeSha256(input: string): string {
-    return computeSha256Hex(input);
-  }
-
-  /**
    * Fetches the HTML source of the notice page and captures relevant HTTP metadata.
    * @param link The URL of the notice page to capture.
    * @returns An object containing the captured HTML, its SHA-256 hash, and HTTP metadata.
@@ -1589,7 +1583,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
 
     return {
       html,
-      sha256: this.computeSha256(html),
+      sha256: computeSha256(html),
       httpMetadata: {
         requestUrl: link,
         responseUrl:

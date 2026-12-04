@@ -716,4 +716,83 @@ describe('DiscordBridgeService', () => {
       expect(channel.send).toHaveBeenCalledTimes(1);
     });
   });
+  it.each(['success', 'error'] as const)(
+    'preserves six-page marker scans and own-message ordering for %s announcements',
+    async (kind) => {
+      const { service } = createService();
+      await service.onModuleInit();
+      makeReady(service);
+      const channel = createTextChannel();
+      mockClient.channels.fetch.mockResolvedValue(channel);
+      const matches = [];
+      const otherMessages = [];
+      for (let index = 0; index < 6; index++) {
+        const marker =
+          kind === 'success'
+            ? index === 0
+              ? 'LawCast DB Mirror Announcement'
+              : 'Database Mirror Announcement'
+            : 'Database Mirror Error Announcement';
+        const selected = createMessage(`own-${index}`, {
+          embeds: [{ footer: { text: marker } }],
+          createdTimestamp: index,
+        });
+        const foreign = createMessage(`foreign-${index}`, {
+          authorId: 'another-bot',
+          embeds: [{ footer: { text: marker } }],
+          createdTimestamp: 1000,
+        });
+        const otherKind = createMessage(`other-${index}`, {
+          embeds: [
+            {
+              title:
+                kind === 'success'
+                  ? 'LawCast Database Mirror Error'
+                  : 'LawCast Database Mirror',
+            },
+          ],
+          createdTimestamp: 2000,
+        });
+        matches.push(selected);
+        otherMessages.push(foreign, otherKind);
+        channel.messages.fetch.mockResolvedValueOnce(
+          new Collection([
+            [selected.id, selected],
+            [otherKind.id, otherKind],
+            [foreign.id, foreign],
+          ]),
+        );
+      }
+      if (kind === 'success') {
+        await service.upsertDbMirrorAnnouncement({
+          channelId: 'mirror-channel',
+          shareUrl: 'https://example.test/mirror',
+          dumpedAt: new Date(0),
+          dumpFileName: 'fixture.sqlite',
+          folderId: 'folder',
+          fileId: 'file',
+        });
+      } else {
+        await service.upsertDbMirrorErrorAnnouncement({
+          channelId: 'mirror-channel',
+          failedAt: new Date(0),
+          stage: 'upload',
+          errorMessage: 'Fixture failure',
+        });
+      }
+      expect(channel.messages.fetch).toHaveBeenCalledTimes(6);
+      expect(channel.messages.fetch).toHaveBeenNthCalledWith(2, {
+        limit: 50,
+        before: 'foreign-0',
+      });
+      expect(matches[5].edit).toHaveBeenCalledTimes(1);
+      for (const stale of matches.slice(0, 5))
+        expect(stale.delete).toHaveBeenCalledTimes(1);
+      for (const other of otherMessages) {
+        expect(other.edit).not.toHaveBeenCalled();
+        expect(other.delete).not.toHaveBeenCalled();
+      }
+      expect(channel.send).not.toHaveBeenCalled();
+    },
+  );
 });

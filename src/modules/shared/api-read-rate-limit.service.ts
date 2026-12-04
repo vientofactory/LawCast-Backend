@@ -1,3 +1,4 @@
+import { KeyedSerialQueue } from '../../utils/keyed-serial-queue';
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { CacheService } from '../cache/cache.service';
@@ -8,6 +9,7 @@ type ApiReadRateLimitBucket = 'standard' | 'expensive';
 
 @Injectable()
 export class ApiReadRateLimitService {
+  private readonly admissions = new KeyedSerialQueue();
   private readonly logger = LoggerUtils.getContextLogger(
     ApiReadRateLimitService.name,
   );
@@ -54,17 +56,19 @@ export class ApiReadRateLimitService {
     const clientKey = IpMaskingUtil.hashIp(clientIp);
 
     const cacheKey = `api_read_rate_limit:v1:${bucket}:${clientKey}`;
-    const currentCount = (await this.cacheService.getNumber(cacheKey)) ?? 0;
+    await this.admissions.run(cacheKey, async () => {
+      const currentCount = (await this.cacheService.getNumber(cacheKey)) ?? 0;
 
-    if (currentCount >= policy.maxRequests) {
-      throw new ApiReadRateLimitException(policy.windowSeconds);
-    }
+      if (currentCount >= policy.maxRequests) {
+        throw new ApiReadRateLimitException(policy.windowSeconds);
+      }
 
-    await this.cacheService.setNumber(
-      cacheKey,
-      currentCount + 1,
-      policy.windowSeconds * 1_000,
-    );
+      await this.cacheService.setNumber(
+        cacheKey,
+        currentCount + 1,
+        policy.windowSeconds * 1_000,
+      );
+    });
   }
 }
 

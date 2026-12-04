@@ -51,12 +51,19 @@ describePerf('SQLite Query Performance (real DB)', () => {
       database: databasePath,
       synchronize: false,
       migrationsRun: false,
+      readonly: true,
+      fileMustExist: true,
     });
 
     await dataSource.initialize();
+    const connection = (
+      dataSource.driver as unknown as {
+        databaseConnection: { readonly: boolean };
+      }
+    ).databaseConnection;
+    expect(connection.readonly).toBe(true);
 
-    // Apply the same runtime profile used by the backend service.
-    await dataSource.query('PRAGMA journal_mode = WAL;');
+    // Keep the source journal mode unchanged; connection-local tuning does not alter data.
     await dataSource.query('PRAGMA synchronous = NORMAL;');
     await dataSource.query('PRAGMA temp_store = MEMORY;');
     await dataSource.query('PRAGMA cache_size = -32768;');
@@ -70,7 +77,7 @@ describePerf('SQLite Query Performance (real DB)', () => {
     }
   });
 
-  it('measures representative query latency from the production SQLite file', async () => {
+  it('measures representative query latency without mutating the selected SQLite file', async () => {
     const [{ cnt: archiveCount }] = await dataSource.query(
       'SELECT COUNT(*) AS cnt FROM notice_archives',
     );

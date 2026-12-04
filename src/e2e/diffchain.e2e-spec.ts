@@ -778,7 +778,9 @@ describe('Diffchain API (e2e)', () => {
     // LIKMS-style recovery rows: no contentId, empty snapshot reason and a
     // `not_supported` summary state left over from when the reason was still
     // missing.
-    const recoveryNums = [9101, 9102, 9103, 9104, 9105, 9106, 9107];
+    const recoveryNums = [
+      2209101, 2209102, 2209103, 2209104, 2209105, 2209106, 2209107,
+    ];
     for (const noticeNum of recoveryNums) {
       await noticeArchiveService.upsertNoticeArchive(
         {
@@ -799,9 +801,9 @@ describe('Diffchain API (e2e)', () => {
       );
     }
 
-    // 9104 leaves the active-archive join, shortening the page that holds it.
+    // 2209104 leaves the active-archive join, shortening the page that holds it.
     await archiveRepository.update(
-      { noticeNum: 9104 },
+      { noticeNum: 2209104 },
       { lifecycleStatus: 'source_deleted' },
     );
 
@@ -809,14 +811,14 @@ describe('Diffchain API (e2e)', () => {
       await noticeArchiveService.getNotSupportedSummaryRecoveryPage(0, 5);
 
     // The short page must not end the scan: the pre-fix collector stopped at
-    // 9105 and left every later recovery candidate unreachable.
+    // 2209105 and left every later recovery candidate unreachable.
     expect(firstPage.map((row) => row.num)).toEqual([
-      9101, 9102, 9103, 9105, 9106,
+      2209101, 2209102, 2209103, 2209105, 2209106,
     ]);
 
     const secondPage =
       await noticeArchiveService.getNotSupportedSummaryRecoveryPage(5, 5);
-    expect(secondPage.map((row) => row.num)).toEqual([9106, 9107]);
+    expect(secondPage.map((row) => row.num)).toEqual([2209106, 2209107]);
   });
 
   it('recovers a contentId row whose reason arrived in a later revision', async () => {
@@ -829,24 +831,24 @@ describe('Diffchain API (e2e)', () => {
     // contentId.
     await noticeArchiveService.upsertNoticeArchive(
       {
-        num: 9401,
-        subject: '의안 9401 요약 복구 대상',
+        num: 2209401,
+        subject: '의안 2209401 요약 복구 대상',
         proposerCategory: '의원',
         committee: '정무위원회',
-        link: 'https://example.test/notices/9401',
-        contentId: 'likms-9401',
+        link: 'https://example.test/notices/2209401',
+        contentId: 'likms-2209401',
         attachments: { pdfFile: '', hwpFile: '' },
       },
       { proposalReason: '' },
     );
     await noticeArchiveService.appendLikmsProposalReasonRepair(
-      9401,
+      2209401,
       '나중 리비전에 도착한 제안이유',
     );
     // Marked `not_supported` while no source held the text - the state a pass
     // left behind before the reason landed in the chain.
     await noticeArchiveService.updateSummaryStateByNoticeNum(
-      9401,
+      2209401,
       null,
       'not_supported',
     );
@@ -857,7 +859,7 @@ describe('Diffchain API (e2e)', () => {
       0,
       50,
     );
-    const candidate = page.find((row) => row.num === 9401);
+    const candidate = page.find((row) => row.num === 2209401);
 
     // Pre-fix the contentId filter kept this row out of the scan entirely.
     expect(candidate).toBeDefined();
@@ -869,9 +871,10 @@ describe('Diffchain API (e2e)', () => {
         summarizeProposal,
       } as unknown as OllamaClientService,
       {
-        getContent: jest
-          .fn()
-          .mockResolvedValue({ title: 'LIKMS 9401 상세', proposalReason: '' }),
+        getContent: jest.fn().mockResolvedValue({
+          title: 'LIKMS 2209401 상세',
+          proposalReason: '',
+        }),
       } as unknown as CrawlingCoreService,
       noticeArchiveService,
     );
@@ -885,7 +888,7 @@ describe('Diffchain API (e2e)', () => {
       aiSummaryStatus: 'ready',
     });
     expect(summarizeProposal).toHaveBeenCalledWith(
-      'LIKMS 9401 상세',
+      'LIKMS 2209401 상세',
       '나중 리비전에 도착한 제안이유',
     );
   });

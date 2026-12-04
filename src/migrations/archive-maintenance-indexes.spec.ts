@@ -8,7 +8,6 @@ import { APP_CONSTANTS } from '../config/app.config';
 
 describe('Archive maintenance index migration', () => {
   let db: DataSource;
-  let service: NoticeArchiveService;
   const queries: Array<{ sql: string; parameters: unknown[] }> = [];
 
   beforeEach(async () => {
@@ -71,7 +70,13 @@ describe('Archive maintenance index migration', () => {
        SELECT id, 'proposalReason', 'historical reason', 'modified'
        FROM notice_change_events WHERE event_hash = 'history'`,
     );
-    service = new NoticeArchiveService(
+  });
+
+  afterEach(async () => db?.destroy());
+
+  async function readCandidates() {
+    // Compare identical scan starts across index versions, not a rotating cursor's next page.
+    const service = new NoticeArchiveService(
       db.getRepository(NoticeArchive),
       db.getRepository(NoticeArchiveSnapshotState),
       { getLatestFieldValues: async () => new Map() } as never,
@@ -79,11 +84,6 @@ describe('Archive maintenance index migration', () => {
       undefined as never,
       undefined as never,
     );
-  });
-
-  afterEach(async () => db?.destroy());
-
-  async function readCandidates() {
     return {
       pal: await service.getNoticesWithMissingScreenshots(2),
       nsm: await service.getNoticesWithMissingNsmScreenshots(2),

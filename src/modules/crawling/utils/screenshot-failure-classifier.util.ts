@@ -10,7 +10,7 @@ export enum ScreenshotFailureReason {
   NETWORK_ERROR = 'network_error',
   /** Headless browser failure (launch, crash, navigation, page gone). */
   BROWSER_ERROR = 'browser_error',
-  /**国会 Waitingroom / rate-limit anti-bot page could not be bypassed. */
+  /** The Assembly Waitingroom or rate-limit page could not be bypassed. */
   RATE_LIMITED = 'rate_limited',
   /** Puppeteer page.screenshot() call itself threw. */
   SCREENSHOT_FAILED = 'screenshot_failed',
@@ -70,7 +70,7 @@ const BROWSER_ERROR_PATTERNS = [
   'net::err_',
   'failed to launch',
   'no available',
-  'maxListeners',
+  'maxlisteners',
   'protocol error',
   'timeout',
   'destroy',

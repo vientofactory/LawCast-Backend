@@ -30,6 +30,7 @@ describe('Web push replacement identity validation', () => {
   });
 
   it.each([
+    null,
     {},
     [],
     [previousSubscription],
@@ -50,4 +51,29 @@ describe('Web push replacement identity validation', () => {
       ).not.toHaveLength(0);
     },
   );
+
+  it.each([null, 0, -1, 1.5, '1'])(
+    'rejects malformed optional discussion identifiers: %j',
+    async (threadId) => {
+      expect(
+        await validate(
+          plainToInstance(CreateWebPushSubscriptionDto, {
+            ...payload,
+            threadId,
+          }),
+        ),
+      ).not.toHaveLength(0);
+    },
+  );
+
+  it('accepts a positive optional discussion identifier', async () => {
+    expect(
+      await validate(
+        plainToInstance(CreateWebPushSubscriptionDto, {
+          ...payload,
+          threadId: 1,
+        }),
+      ),
+    ).toHaveLength(0);
+  });
 });

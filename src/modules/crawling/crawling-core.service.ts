@@ -29,6 +29,7 @@ import {
   createCrawlerFetchHeaders,
 } from '../../utils/browser-request-headers.util';
 import { LoggerUtils } from '../../utils/logger.utils';
+import { delayMs } from '../../utils/async-delay.utils';
 import { isNsmDeletionDetectionEnabled } from '../../utils/source-deletion-detection.utils';
 import {
   isLikmsNsmSourceEnabled,
@@ -414,7 +415,7 @@ export class CrawlingCoreService {
    *
    * @param query NSM search query parameters.
    * @param options Bulk-fetch options.
-   * @param startPageIndex Page index to start from (pages before this are skipped).
+   * @param startPageIndex Number of pages already delivered by the HTTP stream.
    * @param label Label for the browser lease (e.g. 'nsm-list' or 'nsm-pending-list').
    */
   private async *fetchNsmListPagesViaBrowser(
@@ -423,13 +424,16 @@ export class CrawlingCoreService {
     startPageIndex: number,
     label: string,
   ): AsyncGenerator<INsmSearchResult> {
+    // pal-crawl always reads a first page, even when maxPages is zero.
+    const maxPages = Math.max(
+      1,
+      Math.floor(options?.maxPages ?? Number.POSITIVE_INFINITY),
+    );
+    if (startPageIndex >= maxPages) return;
+
     const parser = new NsmLmStsParser();
-    const crawlOptions = {
-      delayMs:
-        options?.delayMs ?? APP_CONSTANTS.ARCHIVE_SYNC.NSM_CRAWLER_DELAY_MS,
-      concurrency: Math.max(1, options?.concurrency ?? 1),
-      maxPages: options?.maxPages,
-    };
+    const delay =
+      options?.delayMs ?? APP_CONSTANTS.ARCHIVE_SYNC.NSM_CRAWLER_DELAY_MS;
 
     // We need a browser session. Create a throwaway NsmLmSts to use its
     // closeBrowser() for cleanup inside runWithLease.
@@ -444,14 +448,12 @@ export class CrawlingCoreService {
         const page = await browser.newPage();
 
         try {
-          const delay = crawlOptions.delayMs;
-          let pageIndex = 1;
-          let pagesCollected = 0;
+          let pageIndex = startPageIndex + 1;
           const results: INsmSearchResult[] = [];
 
           for (;;) {
             if (delay > 0 && pageIndex > 1) {
-              await new Promise<void>((r) => setTimeout(r, delay));
+              await delayMs(delay);
             }
 
             const url = CrawlingCoreService.buildNsmListUrl({
@@ -467,23 +469,11 @@ export class CrawlingCoreService {
 
             const parsed = parser.parseList(html);
 
-            // Skip pages already yielded before the 307.
-            if (pageIndex <= startPageIndex) {
-              pageIndex++;
-              if (
-                parsed.items.length === 0 ||
-                pageIndex > (parsed.totalPages ?? 1)
-              )
-                break;
-              continue;
-            }
-
             results.push({
               ...parsed,
               currentPage: pageIndex,
               totalPages: parsed.totalPages,
             });
-            pagesCollected++;
 
             LoggerUtils.debugDev(
               CrawlingCoreService.name,
@@ -493,8 +483,7 @@ export class CrawlingCoreService {
             if (
               parsed.items.length === 0 ||
               pageIndex >= (parsed.totalPages ?? 1) ||
-              (crawlOptions.maxPages !== undefined &&
-                pagesCollected >= crawlOptions.maxPages)
+              pageIndex >= maxPages
             ) {
               break;
             }
@@ -873,7 +862,7 @@ export class CrawlingCoreService {
           CrawlingCoreService.name,
           `${context}: Waitingroom redirect (attempt ${attempt + 1}/${maxRetries + 1}), retrying in ${backoffMs}ms...`,
         );
-        await new Promise<void>((r) => setTimeout(r, backoffMs));
+        await delayMs(backoffMs);
       }
     }
     // Unreachable — loop always returns or throws.
@@ -884,67 +873,67 @@ export class CrawlingCoreService {
    * Fetches all pages of active NSM bills from the National Assembly
    * public-participation portal (opinion.lawmaking.go.kr) via NsmLmSts.
    *
-   * Includes Waitingroom redirect retry: when a 307 response is detected,
-   * the client is recreated after a back-off delay and the stream restarts.
-   * Callers should deduplicate by bill number (already done in crawlAllPages).
+   * A Waitingroom 307 switches to the browser at the next undelivered page.
+   * The original maxPages budget applies across both transports.
    */
   async *getAllNsmPages(
     query?: Omit<INsmSearchQuery, 'pageIndex'>,
     options?: IBulkOptions,
   ): AsyncGenerator<INsmSearchResult> {
-    // Disabled NSM crawler: yield no pages so pending sync and the pending
-    // cron never collect NSM data or reach snapshot/change-tracking paths.
+    yield* this.readNsmListPages(query, options, 'all');
+  }
+
+  /** Streams one HTTP list scan and switches once to the browser on a 307. */
+  private async *readNsmListPages(
+    query: Omit<INsmSearchQuery, 'pageIndex'> | undefined,
+    options: IBulkOptions | undefined,
+    mode: 'all' | 'pending',
+  ): AsyncGenerator<INsmSearchResult> {
+    const pending = mode === 'pending';
+    const label = pending ? 'nsm-pending-list' : 'nsm-list';
     if (!isNsmCrawlerEnabled()) {
       LoggerUtils.debugDev(
         CrawlingCoreService.name,
-        'NSM crawler disabled (CRAWLING_NSM_ENABLED); skipping NSM list crawl',
+        `NSM crawler disabled (CRAWLING_NSM_ENABLED); skipping NSM ${pending ? 'pending list' : 'list'} crawl`,
       );
       return;
     }
 
     const maxRetries = APP_CONSTANTS.CRAWLING.MAX_WAITINGROOM_RETRIES;
+    // Preserve the historical negative-retry setting, which disables list scans.
+    if (!(maxRetries >= 0)) return;
+
     let currentPage = 0;
-    let yieldedPages = 0;
-
-    for (let wrAttempt = 0; wrAttempt <= maxRetries; wrAttempt++) {
-      try {
-        const client = this.createNsmClient();
-        let pageIndex = 0;
-        for await (const page of client.getAllPages(query, options)) {
-          pageIndex++;
-          currentPage = pageIndex;
-          // Skip pages already yielded to avoid duplicate processing on retry.
-          if (pageIndex <= yieldedPages) continue;
-          yieldedPages = pageIndex;
-          yield page;
-        }
-        return; // success — exit retry loop
-      } catch (error) {
-        if (!isWaitingroomRedirectError(error)) {
-          throw new NsmCrawlContextError(
-            error instanceof Error ? error.message : String(error),
-            {
-              phase: 'nsm-list',
-              pageIndex: currentPage || undefined,
-              cause: error,
-            },
-          );
-        }
-
-        // The HTTP client cannot bypass the Waitingroom (it cannot execute JS).
-        // On the first Waitingroom hit, switch to a Puppeteer-based fallback
-        // that can wait through the Waitingroom's JS redirect.
-        this.logger.warn(
-          `NSM list crawl: Waitingroom redirect on page ${currentPage} (attempt ${wrAttempt + 1}/${maxRetries + 1}), switching to browser fallback...`,
-        );
-        yield* this.fetchNsmListPagesViaBrowser(
-          query ?? {},
-          options,
-          yieldedPages,
-          'nsm-list',
-        );
-        return;
+    try {
+      const client = this.createNsmClient();
+      const pages = pending
+        ? client.getAllPendingPages(query, options)
+        : client.getAllPages(query, options);
+      for await (const page of pages) {
+        currentPage++;
+        yield page;
       }
+    } catch (error) {
+      if (!isWaitingroomRedirectError(error)) {
+        throw new NsmCrawlContextError(
+          error instanceof Error ? error.message : String(error),
+          {
+            phase: label,
+            pageIndex: currentPage || undefined,
+            cause: error,
+          },
+        );
+      }
+
+      this.logger.warn(
+        `NSM ${pending ? 'pending crawl' : 'list crawl'}: Waitingroom redirect on page ${currentPage} (attempt 1/${maxRetries + 1}), switching to browser fallback...`,
+      );
+      yield* this.fetchNsmListPagesViaBrowser(
+        pending ? { ...query, rslRsltNmL: '900101' } : (query ?? {}),
+        options,
+        currentPage,
+        label,
+      );
     }
   }
 
@@ -1192,7 +1181,7 @@ export class CrawlingCoreService {
    * detect new legislation well before the formal legislative-notice process
    * ("입법예고") begins.
    *
-   * Includes Waitingroom redirect retry (same strategy as getAllNsmPages).
+   * Uses the same one-time browser fallback as getAllNsmPages.
    *
    * @param query Optional NsmLmSts search filters (pageIndex is managed internally).
    * @param options Bulk-fetch options (delayMs, concurrency, maxPages).
@@ -1201,58 +1190,7 @@ export class CrawlingCoreService {
     query?: Omit<INsmSearchQuery, 'pageIndex'>,
     options?: IBulkOptions,
   ): AsyncGenerator<INsmSearchResult> {
-    // Disabled NSM crawler: yield no pages (see getAllNsmPages).
-    if (!isNsmCrawlerEnabled()) {
-      LoggerUtils.debugDev(
-        CrawlingCoreService.name,
-        'NSM crawler disabled (CRAWLING_NSM_ENABLED); skipping NSM pending list crawl',
-      );
-      return;
-    }
-
-    const maxRetries = APP_CONSTANTS.CRAWLING.MAX_WAITINGROOM_RETRIES;
-    let currentPage = 0;
-    let yieldedPages = 0;
-
-    for (let wrAttempt = 0; wrAttempt <= maxRetries; wrAttempt++) {
-      try {
-        const client = this.createNsmClient();
-        let pageIndex = 0;
-        for await (const page of client.getAllPendingPages(query, options)) {
-          pageIndex++;
-          currentPage = pageIndex;
-          if (pageIndex <= yieldedPages) continue;
-          yieldedPages = pageIndex;
-          yield page;
-        }
-        return; // success — exit retry loop
-      } catch (error) {
-        if (!isWaitingroomRedirectError(error)) {
-          throw new NsmCrawlContextError(
-            error instanceof Error ? error.message : String(error),
-            {
-              phase: 'nsm-pending-list',
-              pageIndex: currentPage || undefined,
-              cause: error,
-            },
-          );
-        }
-
-        this.logger.warn(
-          `NSM pending crawl: Waitingroom redirect on page ${currentPage} (attempt ${wrAttempt + 1}/${maxRetries + 1}), switching to browser fallback...`,
-        );
-        yield* this.fetchNsmListPagesViaBrowser(
-          { ...query, rslRsltNmL: '900101' } as Omit<
-            INsmSearchQuery,
-            'pageIndex'
-          >,
-          options,
-          yieldedPages,
-          'nsm-pending-list',
-        );
-        return;
-      }
-    }
+    yield* this.readNsmListPages(query, options, 'pending');
   }
 
   /**

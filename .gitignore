@@ -54,3 +54,6 @@ lerna-debug.log*
 
 # Local Swagger and Bruno workspace
 /.local-openapi/
+
+# Required CI execution evidence
+/artifacts

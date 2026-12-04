@@ -9,11 +9,15 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import webpush from 'web-push';
+import * as webpushModule from 'web-push';
 import { WebPushSubscription } from '../modules/notification/web-push-subscription.entity';
 import { DiscussionWebPushBinding } from '../modules/notification/discussion-web-push-binding.entity';
 import { WebPushSubscriptionService } from '../modules/notification/web-push-subscription.service';
 import { WebPushNotificationService } from '../modules/notification/web-push-notification.service';
+
+const webpush =
+  (webpushModule as { default?: typeof webpushModule }).default ??
+  webpushModule;
 
 jest.setTimeout(30_000);
 
@@ -164,7 +168,8 @@ describe('Web push provider invalid-response replay (real transport, real DB)', 
   let webPushSubscriptionService: WebPushSubscriptionService;
   let server: https.Server;
   let baseUrl: string;
-  let sendSpy: jest.SpyInstance;
+  let sendSpy: jest.Mock;
+  let originalClient: typeof webpush;
   const requestLog = new Map<
     string,
     { count: number; authorization?: string; ttl?: string }
@@ -270,12 +275,31 @@ describe('Web push provider invalid-response replay (real transport, real DB)', 
     const address = server.address() as AddressInfo;
     baseUrl = `https://127.0.0.1:${address.port}`;
 
-    // Instrumentation only: wraps the real client and delegates to it.
-    sendSpy = jest.spyOn(webpush, 'sendNotification');
+    // ESM namespace exports are readonly. Instrument our cached client instead,
+    // after the actual loader has initialized VAPID, without replacing transport.
+    const clientAccess = webPushNotificationService as unknown as {
+      getWebPushClient(): Promise<typeof webpush>;
+      webPushClient: typeof webpush;
+    };
+    originalClient = await clientAccess.getWebPushClient();
+    sendSpy = jest.fn((...args: Parameters<typeof webpush.sendNotification>) =>
+      originalClient.sendNotification(...args),
+    );
+    clientAccess.webPushClient = {
+      setVapidDetails: (...args: Parameters<typeof webpush.setVapidDetails>) =>
+        originalClient.setVapidDetails(...args),
+      sendNotification: sendSpy,
+    };
   });
 
   afterAll(async () => {
-    sendSpy?.mockRestore();
+    if (webPushNotificationService && originalClient) {
+      (
+        webPushNotificationService as unknown as {
+          webPushClient: typeof webpush;
+        }
+      ).webPushClient = originalClient;
+    }
     if (previousTlsEnv === undefined) {
       delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
     } else {
@@ -350,7 +374,7 @@ describe('Web push provider invalid-response replay (real transport, real DB)', 
         expect(row!.isActive).toBe(false);
         expect(row!.failureCount).toBe(1);
         expect(row!.lastFailureReason).toBe(
-          'Received unexpected response code',
+          `HTTP ${replay.status}: Received unexpected response code`,
         );
       },
     );

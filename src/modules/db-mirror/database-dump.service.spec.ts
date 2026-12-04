@@ -92,7 +92,10 @@ describe('DatabaseDumpService', () => {
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  function createService(dumpDir: string, timeoutMs?: string) {
+  function createService(
+    dumpDir: string,
+    timeoutMs?: string | (() => string | undefined),
+  ) {
     return new DatabaseDumpService(
       { get: jest.fn(() => undefined) } as any,
       sourceDataSource,
@@ -101,7 +104,9 @@ describe('DatabaseDumpService', () => {
           key === 'fileMirror.dumpDir'
             ? dumpDir
             : key === 'FILE_MIRROR_DUMP_TIMEOUT_MS'
-              ? timeoutMs
+              ? typeof timeoutMs === 'function'
+                ? timeoutMs()
+                : timeoutMs
               : undefined,
         ),
       } as any,
@@ -366,7 +371,13 @@ describe('DatabaseDumpService', () => {
 
   it('cleans a timed-out dump and can retry once the SQLite lock is released', async () => {
     const dumpDir = path.join(tempDir, 'dump');
-    const service = createService(dumpDir, '500');
+    // Only the locked attempt uses the injected deadline. The recovery must
+    // prove reusable state, not cold child startup within an arbitrary 500ms.
+    const timeoutMs = jest
+      .fn()
+      .mockReturnValueOnce('500')
+      .mockReturnValue(undefined);
+    const service = createService(dumpDir, timeoutMs);
     await sourceDataSource.query('PRAGMA journal_mode = DELETE');
     await sourceDataSource.query('BEGIN EXCLUSIVE');
     try {
@@ -380,6 +391,7 @@ describe('DatabaseDumpService', () => {
     await expect(service.createSanitizedDump()).resolves.toMatchObject({
       retainedTables: expect.arrayContaining(['notice_archives']),
     });
+    expect(timeoutMs).toHaveBeenCalledTimes(2);
   });
 
   it('removes the reserved file after a failed child run', async () => {

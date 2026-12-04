@@ -185,6 +185,8 @@ npm test
 
 `lint`는 ESLint 자동 수정을 포함합니다. 커버리지는 `npm run test:cov`, API E2E는 `npm run test:e2e`로 실행합니다. 저장소 루트에서는 `python3 tools/check-agent-guidelines.py`도 확인합니다.
 
+CI와 같은 단위·격리 통합 테스트는 `npm run test:ci`로 실행합니다. Chromium 설치(`npx puppeteer browsers install chrome`)와 루프백 포트 사용이 필요하며 실제 브라우저 캡처도 포함합니다. 계약 테스트를 위해 상위 디렉터리에 `semantic-search/` 체크아웃이 있어야 합니다. 실제 포털·Ollama·사용자 web push·선택한 DB 성능 검사는 기존 `npm run test:e2e`와 각 테스트의 환경 설정으로 별도 실행합니다. Redis 검증은 빌드 후 로컬 Redis를 준비하고 `npm run test:redis-migration`으로 실행합니다.
+
 ## Docker와 운영
 
 루트 Compose를 사용하려면 `backend/.env`를 준비한 뒤 저장소 루트에서 실행합니다.

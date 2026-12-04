@@ -25,6 +25,7 @@ const MockedMessageBuilder = MessageBuilder as jest.MockedClass<
 
 describe('NotificationService', () => {
   let service: NotificationService;
+  let cacheService: CacheService;
   let mockDiscordWebhook: jest.Mocked<DiscordWebhook>;
   let mockMessageBuilder: jest.Mocked<MessageBuilder>;
 
@@ -85,6 +86,7 @@ describe('NotificationService', () => {
     }).compile();
 
     service = module.get<NotificationService>(NotificationService);
+    cacheService = module.get<CacheService>(CacheService);
   });
 
   afterEach(() => {
@@ -314,7 +316,7 @@ describe('NotificationService', () => {
       } as Webhook,
     ];
 
-    it('should successfully send notifications to all webhooks in parallel', async () => {
+    it('returns a successful result for every webhook', async () => {
       mockDiscordWebhook.send.mockResolvedValue(undefined);
 
       const results = await service.sendDiscordNotificationBatch(
@@ -865,6 +867,228 @@ describe('NotificationService', () => {
       expect(results).toEqual([]);
       expect(MockedMessageBuilder).not.toHaveBeenCalled();
       expect(mockDiscordWebhook.send).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('shared Discord rate-limit admission', () => {
+    const notice = {
+      num: 2200001,
+      subject: 'Fixture notice',
+      proposerCategory: '의원',
+      committee: 'fixture',
+      link: 'https://example.test/notice',
+      contentId: null,
+      attachments: { pdfFile: '', hwpFile: '' },
+    };
+    const change: ChangeNotificationPayload = {
+      noticeNum: 2200001,
+      subject: 'Fixture notice',
+      eventType: CHANGE_EVENT_TYPE.UPDATED,
+      changedFields: ['subject'],
+      eventHash: 'fixture-change',
+    };
+    const hook = (id: number) =>
+      ({
+        id,
+        url: `https://discord.com/api/webhooks/${id}/fixture`,
+        isActive: true,
+      }) as Webhook;
+    const deferred = <T>() => {
+      let resolve!: (value: T | PromiseLike<T>) => void;
+      const promise = new Promise<T>((resolvePromise) => {
+        resolve = resolvePromise;
+      });
+      return { promise, resolve };
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-03T00:00:00.000Z'));
+      jest.spyOn(cacheService, 'getNumber').mockResolvedValue(0);
+      jest.spyOn(cacheService, 'setNumber').mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('spaces overlapping new and change sends to the same webhook without waiting for the transport', async () => {
+      const transport = deferred<void>();
+      const starts: number[] = [];
+      mockDiscordWebhook.send.mockImplementation(() => {
+        starts.push(Date.now());
+        return transport.promise;
+      });
+      const pending = [
+        service.sendDiscordNotificationBatch(notice, [hook(1)]),
+        service.sendDiscordChangeNotificationBatch(change, [hook(1)]),
+      ];
+      await jest.advanceTimersByTimeAsync(0);
+      expect(starts).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(999);
+      expect(starts).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(starts).toHaveLength(2);
+      expect(starts[1] - starts[0]).toBe(1000);
+      transport.resolve();
+      expect(await Promise.all(pending)).toEqual([
+        [{ webhookId: 1, success: true }],
+        [{ webhookId: 1, success: true }],
+      ]);
+    });
+
+    it('reserves global spacing for different webhooks while a prior send remains in flight', async () => {
+      const transport = deferred<void>();
+      const starts: number[] = [];
+      mockDiscordWebhook.send.mockImplementation(() => {
+        starts.push(Date.now());
+        return transport.promise;
+      });
+      const pending = [
+        service.sendDiscordChangeNotificationBatch(change, [hook(1)]),
+        service.sendDiscordChangeNotificationBatch(change, [hook(2)]),
+      ];
+      await jest.advanceTimersByTimeAsync(0);
+      expect(starts).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(33);
+      expect(starts).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(starts).toHaveLength(2);
+      expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(1000 / 30);
+      transport.resolve();
+      await Promise.all(pending);
+    });
+
+    it('does not hold a ready webhook behind another webhook cooldown', async () => {
+      mockDiscordWebhook.send.mockResolvedValue(undefined);
+      await service.sendDiscordChangeNotificationBatch(change, [hook(1)]);
+      const cooling = service.sendDiscordChangeNotificationBatch(change, [
+        hook(1),
+      ]);
+      const ready = service.sendDiscordChangeNotificationBatch(change, [
+        hook(2),
+      ]);
+      await jest.advanceTimersByTimeAsync(34);
+      expect(await ready).toEqual([{ webhookId: 2, success: true }]);
+      expect(mockDiscordWebhook.send).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(966);
+      expect(await cooling).toEqual([{ webhookId: 1, success: true }]);
+    });
+
+    it('cancels a queued admission without retaining its slot or blocking another webhook', async () => {
+      mockDiscordWebhook.send.mockResolvedValue(undefined);
+      await service.sendDiscordChangeNotificationBatch(change, [hook(1)]);
+      const controller = new AbortController();
+      const cancelled = service.sendDiscordChangeNotificationBatch(
+        change,
+        [hook(1)],
+        controller.signal,
+      );
+      const rejection = expect(cancelled).rejects.toThrow(
+        'Notification batch aborted',
+      );
+      const following = service.sendDiscordChangeNotificationBatch(change, [
+        hook(2),
+      ]);
+      await jest.advanceTimersByTimeAsync(50);
+      controller.abort();
+      await rejection;
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockDiscordWebhook.send).toHaveBeenCalledTimes(2);
+      expect(await following).toEqual([{ webhookId: 2, success: true }]);
+      const sameWebhook = service.sendDiscordChangeNotificationBatch(change, [
+        hook(1),
+      ]);
+      await jest.advanceTimersByTimeAsync(950);
+      expect(await sameWebhook).toEqual([{ webhookId: 1, success: true }]);
+      expect(mockDiscordWebhook.send).toHaveBeenCalledTimes(3);
+    });
+
+    it('spaces a retry after a temporary send failure and persists only successful timestamps', async () => {
+      const failure = { response: { status: 429 } };
+      mockDiscordWebhook.send
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValue(undefined);
+      const first = service.sendDiscordChangeNotificationBatch(change, [
+        hook(1),
+      ]);
+      const second = service.sendDiscordChangeNotificationBatch(change, [
+        hook(1),
+      ]);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockDiscordWebhook.send).toHaveBeenCalledTimes(1);
+      expect(await first).toEqual([
+        { webhookId: 1, success: false, shouldDelete: false, error: failure },
+      ]);
+      expect(cacheService.setNumber).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(await second).toEqual([{ webhookId: 1, success: true }]);
+      expect(cacheService.setNumber).toHaveBeenCalledTimes(2);
+    });
+
+    it('coalesces initial timestamp hydration before concurrent admissions', async () => {
+      const hydration = deferred<number | null>();
+      jest
+        .mocked(cacheService.getNumber)
+        .mockImplementation(() => hydration.promise);
+      mockDiscordWebhook.send.mockResolvedValue(undefined);
+      const pending = [
+        service.sendDiscordChangeNotificationBatch(change, [hook(1)]),
+        service.sendDiscordChangeNotificationBatch(change, [hook(2)]),
+      ];
+      await jest.advanceTimersByTimeAsync(0);
+      expect(cacheService.getNumber).toHaveBeenCalledTimes(1);
+      expect(mockDiscordWebhook.send).not.toHaveBeenCalled();
+      hydration.resolve(0);
+      await jest.advanceTimersByTimeAsync(34);
+      await Promise.all(pending);
+      expect(mockDiscordWebhook.send).toHaveBeenCalledTimes(2);
+    });
+
+    it('persists successful timestamps with millisecond cache TTLs', async () => {
+      mockDiscordWebhook.send.mockResolvedValue(undefined);
+      await service.sendDiscordChangeNotificationBatch(change, [hook(1)]);
+      expect(cacheService.setNumber).toHaveBeenCalledWith(
+        'rate_limit:global',
+        Date.now(),
+        60_000,
+      );
+      expect(cacheService.setNumber).toHaveBeenCalledWith(
+        'rate_limit:webhook:1',
+        Date.now(),
+        3_600_000,
+      );
+    });
+
+    it('retries failed hydration without poisoning subsequent admissions', async () => {
+      jest
+        .mocked(cacheService.getNumber)
+        .mockRejectedValueOnce(new Error('cache unavailable'));
+      await expect(
+        service.sendDiscordChangeNotificationBatch(change, [hook(1)]),
+      ).rejects.toThrow('cache unavailable');
+      mockDiscordWebhook.send.mockResolvedValue(undefined);
+      expect(
+        await service.sendDiscordChangeNotificationBatch(change, [hook(1)]),
+      ).toEqual([{ webhookId: 1, success: true }]);
+      expect(cacheService.getNumber).toHaveBeenCalledTimes(2);
+    });
+
+    it('rejects an already aborted send without consuming an admission', async () => {
+      mockDiscordWebhook.send.mockResolvedValue(undefined);
+      const controller = new AbortController();
+      controller.abort();
+      await expect(
+        service.sendDiscordChangeNotificationBatch(
+          change,
+          [hook(1)],
+          controller.signal,
+        ),
+      ).rejects.toThrow('Notification batch aborted');
+      expect(mockDiscordWebhook.send).not.toHaveBeenCalled();
+      expect(
+        await service.sendDiscordChangeNotificationBatch(change, [hook(1)]),
+      ).toEqual([{ webhookId: 1, success: true }]);
     });
   });
 });

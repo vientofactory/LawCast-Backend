@@ -3,13 +3,13 @@ import { Type } from 'class-transformer';
 import {
   IsInt,
   IsNotEmpty,
-  IsOptional,
   IsObject,
   IsString,
   IsUrl,
   MaxLength,
   Min,
   ValidateNested,
+  ValidateIf,
 } from 'class-validator';
 
 export class WebPushSubscriptionIdentityDto {
@@ -42,7 +42,7 @@ export class WebPushSubscriptionIdentityDto {
 }
 
 export class CreateWebPushSubscriptionDto extends WebPushSubscriptionIdentityDto {
-  @IsOptional()
+  @ValidateIf((_object, value: unknown) => value !== undefined)
   @IsObject()
   @ValidateNested()
   @Type(() => WebPushSubscriptionIdentityDto)
@@ -58,7 +58,7 @@ export class CreateWebPushSubscriptionDto extends WebPushSubscriptionIdentityDto
   @ApiProperty({ maxLength: 3000, minLength: 1, writeOnly: true })
   proof: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value: unknown) => value !== undefined)
   @IsInt()
   @Min(1)
   @ApiPropertyOptional({ minimum: 1, type: 'integer' })

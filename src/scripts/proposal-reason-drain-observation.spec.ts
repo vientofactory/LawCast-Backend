@@ -1,5 +1,11 @@
-import { Database } from 'sqlite3';
-import { mkdtempSync, rmSync } from 'node:fs';
+import Database from 'better-sqlite3';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -392,9 +398,8 @@ describe('proposalReason drain observation', () => {
       databasePath = join(directory, 'lawcast.db');
 
       const db = new Database(databasePath);
-      await new Promise<void>((resolve, reject) =>
-        db.exec(
-          `
+      db.exec(
+        `
           CREATE TABLE notice_archives (
             noticeNum INTEGER PRIMARY KEY,
             lifecycle_status TEXT NOT NULL DEFAULT 'active',
@@ -446,10 +451,8 @@ describe('proposalReason drain observation', () => {
           INSERT INTO notice_change_events (id, notice_num, created_at) VALUES (2, 2201007, '2026-10-01 00:00:00');
           INSERT INTO notice_change_details (id, event_id, field_path, after_value) VALUES (2, 2, 'lifecycleStatus', 'source_deleted');
           `,
-          (error) => (error ? reject(error) : resolve()),
-        ),
       );
-      await new Promise<void>((resolve) => db.close(() => resolve()));
+      db.close();
     });
 
     afterEach(() => {
@@ -484,6 +487,74 @@ describe('proposalReason drain observation', () => {
       expect(
         facts.attemptStamps.filter((stamp) => stamp.contentIdPresent),
       ).toEqual([]);
+    });
+
+    it('observes WAL data without changing database bytes or creating a missing database', async () => {
+      const writer = new Database(databasePath);
+      try {
+        writer.pragma('journal_mode = WAL');
+        writer.exec(
+          'UPDATE notice_archives SET proposal_reason_retry_count = 5 WHERE noticeNum = 2201003',
+        );
+        const before = new Map(
+          // WAL read marks can change in shared memory without a database write.
+          readdirSync(directory)
+            .filter((name) => !name.endsWith('-shm'))
+            .map((name) => [name, readFileSync(join(directory, name))]),
+        );
+        const facts = await collectDbFacts(databasePath, {
+          from,
+          to: new Date('2026-10-14T13:09:00.000Z'),
+          includePoolScan: true,
+        });
+        expect(facts.stuckRows).toContainEqual({
+          noticeNum: 2201003,
+          retryCount: 5,
+          contentIdPresent: false,
+        });
+        for (const [name, bytes] of before)
+          expect(readFileSync(join(directory, name))).toEqual(bytes);
+      } finally {
+        writer.close();
+      }
+      const missing = join(directory, 'missing.db');
+      await expect(
+        collectDbFacts(missing, {
+          from,
+          to: new Date('2026-10-14T13:09:00.000Z'),
+          includePoolScan: true,
+        }),
+      ).rejects.toMatchObject({ code: 'SQLITE_CANTOPEN' });
+      expect(existsSync(missing)).toBe(false);
+    });
+
+    it('enforces native read-only access even if a query attempts a write', async () => {
+      const prepare = Database.prototype.prepare;
+      const spy = jest
+        .spyOn(Database.prototype, 'prepare')
+        .mockImplementationOnce(function (this: Database) {
+          return prepare.call(
+            this,
+            'DELETE FROM notice_archives RETURNING noticeNum',
+          );
+        });
+      try {
+        await expect(
+          collectDbFacts(databasePath, {
+            from,
+            to: new Date('2026-10-14T13:09:00.000Z'),
+            includePoolScan: true,
+          }),
+        ).rejects.toMatchObject({ code: 'SQLITE_READONLY' });
+      } finally {
+        spy.mockRestore();
+      }
+      const facts = await collectDbFacts(databasePath, {
+        from,
+        to: new Date('2026-10-14T13:09:00.000Z'),
+        includePoolScan: true,
+      });
+      expect(facts.poolSummary?.total).toBe(3);
     });
 
     it('projects the pool and arrivals onto each tick window', async () => {
@@ -530,9 +601,8 @@ describe('proposalReason drain observation', () => {
     it('reads a database without the retry-tracking columns as untracked', async () => {
       const legacyPath = join(directory, 'legacy.db');
       const db = new Database(legacyPath);
-      await new Promise<void>((resolve, reject) =>
-        db.exec(
-          `
+      db.exec(
+        `
           CREATE TABLE notice_archives (
             noticeNum INTEGER PRIMARY KEY,
             lifecycle_status TEXT NOT NULL DEFAULT 'active',
@@ -543,10 +613,8 @@ describe('proposalReason drain observation', () => {
           CREATE TABLE notice_change_details (id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL, field_path TEXT NOT NULL, after_value TEXT);
           INSERT INTO notice_archives (noticeNum, lifecycle_status, proposalReason, contentId) VALUES (2200001, 'active', NULL, NULL);
           `,
-          (error) => (error ? reject(error) : resolve()),
-        ),
       );
-      await new Promise<void>((resolve) => db.close(() => resolve()));
+      db.close();
 
       const facts = await collectDbFacts(legacyPath, {
         from,

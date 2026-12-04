@@ -1,5 +1,10 @@
+import { applyArchiveSearchFilters } from './notice-archive-search-filters';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { DataSource, type FindOperator } from 'typeorm';
+import {
+  DataSource,
+  type FindOperator,
+  type SelectQueryBuilder,
+} from 'typeorm';
 import { APP_CONSTANTS } from '../../config/app.config';
 import { NoticeArchiveService } from './notice-archive.service';
 import { NoticeArchive } from '../notice/notice-archive.entity';
@@ -2964,17 +2969,11 @@ describe('NoticeArchiveService', () => {
     it('matches proposal reasons through the FTS index for every archive search', () => {
       // No opt-in flag: `제안이유` is part of a keyword search, matched via FTS
       // (the LIKE predicates stay for substring matching on the short columns).
-      const service = new NoticeArchiveService(
-        createRepositoryMock() as any,
-        createSummaryStateRepositoryMock() as any,
-        createChangeTrackingServiceMock() as any,
-        createDiscordBridgeMock() as any,
-        createIntegrityCheckRepositoryMock() as any,
-        createIntegrityStateRepositoryMock() as any,
-      );
-      const qb = { andWhere: jest.fn() };
+      const qb = {
+        andWhere: jest.fn<SelectQueryBuilder<NoticeArchive>['andWhere']>(),
+      };
 
-      (service as any).applyArchiveSearchFilters(qb, {
+      applyArchiveSearchFilters(qb, {
         search: 'PAL 제안이유',
       });
 
@@ -3002,19 +3001,13 @@ describe('NoticeArchiveService', () => {
     });
 
     it('falls back to a proposalReason LIKE scan when no term is indexable', () => {
-      const service = new NoticeArchiveService(
-        createRepositoryMock() as any,
-        createSummaryStateRepositoryMock() as any,
-        createChangeTrackingServiceMock() as any,
-        createDiscordBridgeMock() as any,
-        createIntegrityCheckRepositoryMock() as any,
-        createIntegrityStateRepositoryMock() as any,
-      );
-      const qb = { andWhere: jest.fn() };
+      const qb = {
+        andWhere: jest.fn<SelectQueryBuilder<NoticeArchive>['andWhere']>(),
+      };
 
       // Punctuation-only query: buildFtsMatchQuery yields no terms, so the FTS
       // MATCH predicate would throw; the LIKE predicate keeps the search valid.
-      (service as any).applyArchiveSearchFilters(qb, { search: '!!!' });
+      applyArchiveSearchFilters(qb, { search: '!!!' });
 
       const brackets = qb.andWhere.mock.calls[0][0] as {
         whereFactory: (query: any) => void;

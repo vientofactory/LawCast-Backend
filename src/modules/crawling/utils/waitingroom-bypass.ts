@@ -1,6 +1,7 @@
 import type { Page, HTTPResponse } from 'puppeteer';
 import { APP_CONSTANTS } from '../../../config/app.config';
 import { LoggerUtils } from '../../../utils/logger.utils';
+import { delayMs } from '../../../utils/async-delay.utils';
 
 const LOGGER_CTX = 'WaitingroomBypass';
 
@@ -178,9 +179,4 @@ export function isWaitingroomRedirectError(error: unknown): boolean {
     return isWaitingroomRedirectError(error.cause);
   }
   return false;
-}
-
-/** Simple delay helper (same as delayMs in async-delay.utils but local). */
-function delayMs(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }

@@ -2,6 +2,7 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { CacheService } from '../cache/cache.service';
 import { IpMaskingUtil } from './utils/ip-masking.util';
+import { KeyedSerialQueue } from '../../utils/keyed-serial-queue';
 
 export type DiscussionRateLimitBucket = 'read' | 'write';
 export type DiscussionReadRateLimitScope =
@@ -27,6 +28,7 @@ export class DiscussionRateLimitException extends HttpException {
 
 @Injectable()
 export class DiscussionsRateLimitService {
+  private readonly admissions = new KeyedSerialQueue();
   private readonly policies: Record<
     DiscussionRateLimitBucket,
     RateLimitPolicy
@@ -51,16 +53,17 @@ export class DiscussionsRateLimitService {
     const ipHash = IpMaskingUtil.hashIp(clientIp);
     const scopeKey = bucket === 'read' ? (scope ?? 'default') : 'default';
     const key = `discussion_rate_limit:v2:${bucket}:${scopeKey}:${ipHash}`;
-    const currentCount = (await this.cacheService.getNumber(key)) ?? 0;
+    await this.admissions.run(key, async () => {
+      const currentCount = (await this.cacheService.getNumber(key)) ?? 0;
+      if (currentCount >= policy.maxRequests) {
+        throw new DiscussionRateLimitException(policy.windowSeconds);
+      }
 
-    if (currentCount >= policy.maxRequests) {
-      throw new DiscussionRateLimitException(policy.windowSeconds);
-    }
-
-    await this.cacheService.setNumber(
-      key,
-      currentCount + 1,
-      policy.windowSeconds * 1000,
-    );
+      await this.cacheService.setNumber(
+        key,
+        currentCount + 1,
+        policy.windowSeconds * 1000,
+      );
+    });
   }
 }

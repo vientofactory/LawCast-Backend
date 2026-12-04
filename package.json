@@ -1,6 +1,6 @@
 {
   "name": "lawcast-backend",
-  "version": "3.4.0",
+  "version": "3.4.1",
   "description": "",
   "author": "vientorepublic",
   "private": true,
@@ -16,7 +16,7 @@
     "start:openapi": "sh scripts/start-local-openapi.sh",
     "start:debug": "NODE_ENV=development nest start --debug --watch",
     "start:prod": "NODE_ENV=production node dist/main",
-    "lint": "eslint \"{src,apps,libs}/**/*.ts\" --fix",
+    "lint": "eslint \"{src,apps,libs}/**/*.ts\" \"scripts/*.ts\" --fix",
     "test": "npm run test:vendor && NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
@@ -25,7 +25,11 @@
     "check:native": "node node_modules/typescript-native/bin/tsc --noEmit",
     "test:vendor": "node --test vendor/deepmerge/security.test.cjs",
     "test:redis-migration": "node scripts/verify-redis-migration.cjs",
-    "check": "tsc --noEmit && npm run check:native"
+    "check": "tsc --noEmit && npm run check:native && npm run check:ci",
+    "check:ci": "tsc --project tsconfig.scripts.json && node node_modules/typescript-native/bin/tsc --project tsconfig.scripts.json",
+    "test:ci:unit": "npm run test:vendor && ts-node scripts/run-ci-tests.ts --suite unit",
+    "test:ci:integration": "ts-node scripts/run-ci-tests.ts --suite integration",
+    "test:ci": "npm run test:ci:unit && npm run test:ci:integration"
   },
   "repository": {
     "type": "git",
@@ -67,7 +71,6 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sharp": "^0.35.5",
-    "sqlite3": "^6.0.1",
     "typeorm": "^1.1.2",
     "web-push": "^4.0.0"
   },
@@ -103,18 +106,15 @@
   },
   "overrides": {
     "js-yaml": "^5.5.0",
-    "glob": "^14.0.4",
-    "node-gyp": "^13.0.0",
-    "tar": "^7.5.9",
+    "glob": "^14.0.7",
     "babel-plugin-istanbul": "^8.0.0",
     "multer": "2.5.0",
     "@puppeteer/browsers": "^3.2.2",
-    "minimatch": "^11.0.5",
+    "minimatch": "^11.0.10",
     "deepmerge": "$deepmerge"
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,
-    "sqlite3@6.0.1": true,
     "unrs-resolver@1.12.2": true,
     "better-sqlite3@12.11.1": true,
     "puppeteer@25.19.0": true,
