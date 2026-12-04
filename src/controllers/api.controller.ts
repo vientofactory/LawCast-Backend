@@ -209,7 +209,27 @@ export class ApiController {
     const notices = await this.crawlingService.getRecentNotices(
       APP_CONSTANTS.CACHE.NOTICES_RECENT_LIMIT,
     );
-    return ApiResponseUtils.success(notices);
+    if (notices.length === 0) return ApiResponseUtils.success(notices);
+
+    // Crawl cache entries can omit completion and period evidence. Reuse the
+    // board reader's current summary/diffchain overlay, in one bounded batch.
+    const archived =
+      await this.noticeArchiveService.getArchiveNoticesByNoticeNums(
+        notices.map((notice) => notice.num),
+      );
+    const byNum = new Map(archived.map((notice) => [notice.num, notice]));
+    return ApiResponseUtils.success(
+      notices.map((notice) => {
+        const current = byNum.get(notice.num);
+        if (!current) return notice;
+        return {
+          ...notice,
+          contentId: current.contentId,
+          isDone: current.isDone,
+          noticePeriod: current.noticePeriod,
+        };
+      }),
+    );
   }
 
   @Get('notices/keywords')

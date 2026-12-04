@@ -29,9 +29,78 @@ import { PackagesService } from '../modules/shared/packages.service';
 import { CronJobsService } from '../modules/scheduling/cronjobs.service';
 import { ApiReadRateLimitService } from '../modules/shared/api-read-rate-limit.service';
 import { NoticesHybridSearchService } from '../modules/semantic-search/notices-hybrid-search.service';
+import { classifyConsultation } from '../utils/consultation-kind';
 import { IpMaskingUtil } from '../modules/discussions/utils/ip-masking.util';
 
 describe('HTTP-Batch Processing Isolation', () => {
+  it('hydrates recent consultation evidence over HTTP without changing cache order or payloads', async () => {
+    const cached = [1, 2, 3, 4, 5, 6].map((num) => ({
+      num,
+      subject: `Notice ${num}`,
+      link: 'https://likms.assembly.go.kr/bill/detail',
+      contentId: null,
+      aiSummary: `Cached summary ${num}`,
+      attachments: { pdfFile: 'cached.pdf', hwpFile: '' },
+    }));
+    const archiveItems = [
+      {
+        num: 5,
+        contentId: null,
+        isDone: false,
+        noticePeriod: '2099-01-01 ~ 2099-01-15',
+      },
+      {
+        num: 4,
+        contentId: 'PAL_4',
+        isDone: false,
+        noticePeriod: '2020-01-01 ~ 2020-01-15',
+      },
+      { num: 3, contentId: null, isDone: true, noticePeriod: null },
+      { num: 2, contentId: 'PAL_2', isDone: false, noticePeriod: null },
+      { num: 1, contentId: null, isDone: false, noticePeriod: null },
+    ];
+    const recent = module.get(CrawlingService).getRecentNotices as jest.Mock;
+    const archive = module.get(NoticeArchiveService)
+      .getArchiveNoticesByNoticeNums as jest.Mock;
+    recent.mockResolvedValue(cached);
+    archive.mockResolvedValue(archiveItems);
+    const app = module.createNestApplication();
+    await app.init();
+    try {
+      const response = await request(app.getHttpServer())
+        .get('/api/notices/recent')
+        .expect(200);
+      expect(response.body.data).toEqual(
+        cached.map((notice) => ({
+          ...notice,
+          ...archiveItems.find((item) => item.num === notice.num),
+        })),
+      );
+      expect(
+        response.body.data.map((notice) => classifyConsultation(notice)),
+      ).toEqual([
+        'pre_notice',
+        'open',
+        'ended',
+        'ended',
+        'scheduled',
+        'unknown',
+      ]);
+      expect(archive).toHaveBeenCalledTimes(1);
+      expect(archive).toHaveBeenCalledWith([1, 2, 3, 4, 5, 6]);
+      expect(cached[0]).not.toHaveProperty('isDone');
+      recent.mockResolvedValue([]);
+      archive.mockClear();
+      const empty = await request(app.getHttpServer())
+        .get('/api/notices/recent')
+        .expect(200);
+      expect(empty.body.data).toEqual([]);
+      expect(archive).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('preserves the timeline response and parses the exclusive cursor over HTTP', async () => {
     const app = module.createNestApplication();
     await app.init();
@@ -166,6 +235,7 @@ describe('HTTP-Batch Processing Isolation', () => {
     };
 
     const mockNoticeArchiveService = {
+      getArchiveNoticesByNoticeNums: jest.fn().mockResolvedValue([]),
       getArchiveNotices: jest.fn().mockResolvedValue({
         items: [],
         page: 1,
