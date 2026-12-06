@@ -12,7 +12,7 @@ function createService(
     create: jest.fn().mockResolvedValue({ id: 1, url: 'test' }),
   };
 
-  const hashguardService = {
+  const recaptchaService = {
     verifyProof: jest.fn().mockResolvedValue(overrides.verifyProof ?? true),
   };
 
@@ -24,11 +24,11 @@ function createService(
 
   const service = new WebhookRegistrationService(
     webhookService as any,
-    hashguardService as any,
+    recaptchaService as any,
     notificationService as any,
   );
 
-  return { service, webhookService, hashguardService, notificationService };
+  return { service, webhookService, recaptchaService, notificationService };
 }
 
 const VALID_DISCORD_URL =
@@ -48,7 +48,7 @@ describe('WebhookRegistrationService', () => {
       expect(webhookService.create).toHaveBeenCalledWith(VALID_DISCORD_URL);
     });
 
-    it('rejects registration when proof-of-work fails', async () => {
+    it('rejects registration when reCAPTCHA verification fails', async () => {
       const { service, webhookService } = createService({
         verifyProof: false,
       });
@@ -120,8 +120,8 @@ describe('WebhookRegistrationService', () => {
       expect(webhookService.create).not.toHaveBeenCalled();
     });
 
-    it('uses proxy-forwarded client IP for PoW verification', async () => {
-      const { service, hashguardService } = createService();
+    it('uses proxy-forwarded client IP for reCAPTCHA verification', async () => {
+      const { service, recaptchaService } = createService();
 
       await service.registerWebhook(
         { url: VALID_DISCORD_URL, proof: 'proof' },
@@ -131,7 +131,7 @@ describe('WebhookRegistrationService', () => {
         } as any,
       );
 
-      expect(hashguardService.verifyProof).toHaveBeenCalledWith(
+      expect(recaptchaService.verifyProof).toHaveBeenCalledWith(
         'proof',
         '203.0.113.10',
         'webhook-registration',

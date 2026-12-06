@@ -59,3 +59,34 @@ describe('app.config semanticSearch.totalTimeoutMs', () => {
     expect(totalWithEnv('-5', undefined)).toBe(10000);
   });
 });
+
+describe('app.config recaptcha.minScore', () => {
+  const scoreWithEnv = (value: string | undefined): number => {
+    const saved = process.env.RECAPTCHA_MIN_SCORE;
+    try {
+      if (value === undefined) delete process.env.RECAPTCHA_MIN_SCORE;
+      else process.env.RECAPTCHA_MIN_SCORE = value;
+      return createConfig().recaptcha.minScore;
+    } finally {
+      if (saved === undefined) delete process.env.RECAPTCHA_MIN_SCORE;
+      else process.env.RECAPTCHA_MIN_SCORE = saved;
+    }
+  };
+
+  it.each([undefined, '', '   '])(
+    'keeps the default threshold for an empty setting (%p)',
+    (value) => {
+      expect(scoreWithEnv(value)).toBe(0.5);
+    },
+  );
+  it.each([
+    ['0', 0],
+    ['0.75', 0.75],
+    [' 0.8 ', 0.8],
+  ])('preserves an explicit threshold %s', (value, expected) => {
+    expect(scoreWithEnv(value as string)).toBe(expected);
+  });
+  it('retains invalid numeric configuration for fail-closed verification', () => {
+    expect(Number.isNaN(scoreWithEnv('invalid'))).toBe(true);
+  });
+});

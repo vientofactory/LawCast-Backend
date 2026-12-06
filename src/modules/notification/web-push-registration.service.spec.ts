@@ -16,7 +16,7 @@ describe('WebPushRegistrationService', () => {
   });
 
   function createService(options: { webPushEnabled: boolean }) {
-    const hashguardService = {
+    const recaptchaService = {
       verifyProof: jest.fn().mockResolvedValue(true),
     };
     const webPushSubscriptionService = {
@@ -32,7 +32,7 @@ describe('WebPushRegistrationService', () => {
     } as unknown as Repository<DiscussionThread>;
 
     const service = new WebPushRegistrationService(
-      hashguardService as any,
+      recaptchaService as any,
       webPushSubscriptionService,
       webPushNotificationService,
       discussionThreadRepository,
@@ -40,14 +40,14 @@ describe('WebPushRegistrationService', () => {
 
     return {
       service,
-      hashguardService,
+      recaptchaService,
       webPushSubscriptionService,
       discussionThreadRepository,
     };
   }
 
-  it('rejects registration before PoW or persistence when web push is disabled', async () => {
-    const { service, hashguardService, webPushSubscriptionService } =
+  it('rejects registration before verification or persistence when web push is disabled', async () => {
+    const { service, recaptchaService, webPushSubscriptionService } =
       createService({ webPushEnabled: false });
 
     await expect(
@@ -62,7 +62,7 @@ describe('WebPushRegistrationService', () => {
       ),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
 
-    expect(hashguardService.verifyProof).not.toHaveBeenCalled();
+    expect(recaptchaService.verifyProof).not.toHaveBeenCalled();
     expect(
       webPushSubscriptionService.createOrReactivate,
     ).not.toHaveBeenCalled();
@@ -71,7 +71,7 @@ describe('WebPushRegistrationService', () => {
   it('derives the discussion authorId from the proxy-forwarded client IP, not the raw socket IP', async () => {
     const {
       service,
-      hashguardService,
+      recaptchaService,
       webPushSubscriptionService,
       discussionThreadRepository,
     } = createService({ webPushEnabled: true });
@@ -97,7 +97,7 @@ describe('WebPushRegistrationService', () => {
       } as any,
     );
 
-    expect(hashguardService.verifyProof).toHaveBeenCalledWith(
+    expect(recaptchaService.verifyProof).toHaveBeenCalledWith(
       'proof',
       realClientIp,
       'webpush-subscription',
@@ -115,7 +115,7 @@ describe('WebPushRegistrationService', () => {
   });
 
   it('rejects registration with a 400 when the client IP cannot be extracted', async () => {
-    const { service, hashguardService, webPushSubscriptionService } =
+    const { service, recaptchaService, webPushSubscriptionService } =
       createService({ webPushEnabled: true });
 
     await expect(
@@ -130,16 +130,16 @@ describe('WebPushRegistrationService', () => {
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
 
-    expect(hashguardService.verifyProof).not.toHaveBeenCalled();
+    expect(recaptchaService.verifyProof).not.toHaveBeenCalled();
     expect(
       webPushSubscriptionService.createOrReactivate,
     ).not.toHaveBeenCalled();
   });
 
-  it('rejects registration when proof-of-work verification fails', async () => {
-    const { service, hashguardService, webPushSubscriptionService } =
+  it('rejects registration when reCAPTCHA verification fails', async () => {
+    const { service, recaptchaService, webPushSubscriptionService } =
       createService({ webPushEnabled: true });
-    hashguardService.verifyProof.mockResolvedValue(false);
+    recaptchaService.verifyProof.mockResolvedValue(false);
 
     await expect(
       service.registerSubscription(

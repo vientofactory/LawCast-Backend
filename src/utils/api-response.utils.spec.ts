@@ -246,14 +246,14 @@ describe('ApiResponseUtils', () => {
     });
   });
 
-  describe('createPoWFailedException', () => {
-    it('should create PoW failure exception', () => {
-      const exception = ApiResponseUtils.createPoWFailedException();
+  describe('createVerificationFailedException', () => {
+    it('should create verification failure exception', () => {
+      const exception = ApiResponseUtils.createVerificationFailedException();
 
       expect(exception).toBeInstanceOf(BadRequestException);
       expect(exception.getResponse()).toEqual({
         success: false,
-        message: '작업증명 검증에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+        message: '보안 검증에 실패했습니다. 잠시 후 다시 시도해 주세요.',
       });
     });
   });

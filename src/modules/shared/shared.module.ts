@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { BatchProcessingService } from './batch-processing.service';
-import { HashguardService } from './hashguard.service';
+import { RecaptchaService } from './recaptcha.service';
 import { PackagesService } from './packages.service';
 import { SqliteRuntimeTuningService } from './sqlite-runtime-tuning.service';
 import { ApiReadRateLimitService } from './api-read-rate-limit.service';
@@ -10,14 +10,14 @@ import { CacheInfraModule } from '../cache/cache.module';
   imports: [CacheInfraModule],
   providers: [
     BatchProcessingService,
-    HashguardService,
+    RecaptchaService,
     PackagesService,
     SqliteRuntimeTuningService,
     ApiReadRateLimitService,
   ],
   exports: [
     BatchProcessingService,
-    HashguardService,
+    RecaptchaService,
     PackagesService,
     ApiReadRateLimitService,
   ],

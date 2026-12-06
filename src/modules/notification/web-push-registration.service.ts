@@ -4,7 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Request } from 'express';
-import { HashguardService } from '../shared/hashguard.service';
+import { RecaptchaService } from '../shared/recaptcha.service';
 import { ApiResponseUtils, ErrorContext } from '../../utils/api-response.utils';
 import { CreateWebPushSubscriptionDto } from './dto/create-web-push-subscription.dto';
 import { RemoveWebPushSubscriptionDto } from './dto/remove-web-push-subscription.dto';
@@ -18,7 +18,7 @@ import { IpMaskingUtil } from '../discussions/utils/ip-masking.util';
 @Injectable()
 export class WebPushRegistrationService {
   constructor(
-    private readonly hashguardService: HashguardService,
+    private readonly recaptchaService: RecaptchaService,
     private readonly webPushSubscriptionService: WebPushSubscriptionService,
     private readonly webPushNotificationService: WebPushNotificationService,
     @InjectRepository(DiscussionThread)
@@ -38,14 +38,14 @@ export class WebPushRegistrationService {
       }
 
       const clientIp = IpMaskingUtil.requireClientIp(req);
-      const isProofValid = await this.hashguardService.verifyProof(
+      const isProofValid = await this.recaptchaService.verifyProof(
         createDto.proof,
         clientIp,
         'webpush-subscription',
       );
 
       if (!isProofValid) {
-        throw ApiResponseUtils.createPoWFailedException();
+        throw ApiResponseUtils.createVerificationFailedException();
       }
 
       let discussionAuthorId: string | undefined;

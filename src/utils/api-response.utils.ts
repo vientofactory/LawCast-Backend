@@ -111,12 +111,12 @@ export class ApiResponseUtils {
   }
 
   /**
-   * Creates the proof-of-work verification failure exception.
+   * Creates the reCAPTCHA verification failure exception.
    */
-  static createPoWFailedException(): BadRequestException {
+  static createVerificationFailedException(): BadRequestException {
     return new BadRequestException({
       success: false,
-      message: '작업증명 검증에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+      message: '보안 검증에 실패했습니다. 잠시 후 다시 시도해 주세요.',
     });
   }
 
