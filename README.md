@@ -82,7 +82,7 @@ npm run start:openapi
 문서는 `NODE_ENV=development`이면서 `OPENAPI_ENABLED=true`일 때만 열리며 이때
 서버는 `127.0.0.1`에서만 요청을 받습니다. 문서의 서버 주소는 실행 포트를 따릅니다.
 환경에 따라 테스트용 법안 번호나 요청 본문을 채워야 합니다. 웹훅 등록 및 구독은 기존
-작업증명 검증을, 토론 수정·삭제는 기존 비밀번호 검증을 그대로 사용합니다.
+reCAPTCHA 검증을, 토론 수정·삭제는 기존 비밀번호 검증을 그대로 사용합니다.
 
 ### 의미 검색 지연 시간 확인
 
@@ -122,7 +122,7 @@ npm run start:openapi
 npx web-push generate-vapid-keys
 ```
 
-생성한 키를 `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`에 넣고 `WEB_PUSH_SUBJECT`를 설정합니다. 웹훅 등록의 작업증명 검증은 `HASHGUARD_API_URL`과 `HASHGUARD_API_KEY` 설정을 확인하세요.
+생성한 키를 `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`에 넣고 `WEB_PUSH_SUBJECT`를 설정합니다. 웹훅·웹 푸시 등록과 토론 작성은 reCAPTCHA v3로 검증합니다. `RECAPTCHA_SECRET_KEY`, 허용 도메인 목록 `RECAPTCHA_HOSTNAMES`(쉼표 구분), 최소 점수 `RECAPTCHA_MIN_SCORE`(기본 0.5)를 설정하세요.
 
 ### AI 요약과 의미 검색
 

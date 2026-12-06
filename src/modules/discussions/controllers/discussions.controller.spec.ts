@@ -1,4 +1,4 @@
-import { HashguardService } from '../../shared/hashguard.service';
+import { RecaptchaService } from '../../shared/recaptcha.service';
 import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DiscussionsController } from './discussions.controller';
@@ -10,7 +10,7 @@ import type { Request } from 'express';
 describe('DiscussionsController', () => {
   let controller: DiscussionsController;
   let service: Partial<Record<keyof DiscussionsService, jest.Mock>>;
-  let hashguardService: { verifyProof: jest.Mock };
+  let recaptchaService: { verifyProof: jest.Mock };
   let rateLimitService: { assertAllowed: jest.Mock };
 
   beforeEach(async () => {
@@ -25,12 +25,12 @@ describe('DiscussionsController', () => {
       updateThreadStatus: jest.fn(),
     };
     rateLimitService = { assertAllowed: jest.fn() };
-    hashguardService = { verifyProof: jest.fn().mockResolvedValue(true) };
+    recaptchaService = { verifyProof: jest.fn().mockResolvedValue(true) };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [DiscussionsController],
       providers: [
-        { provide: HashguardService, useValue: hashguardService },
+        { provide: RecaptchaService, useValue: recaptchaService },
         { provide: DiscussionsService, useValue: service },
         { provide: DiscussionsRateLimitService, useValue: rateLimitService },
       ],
@@ -39,11 +39,11 @@ describe('DiscussionsController', () => {
     controller = module.get<DiscussionsController>(DiscussionsController);
   });
 
-  describe('Hashguard enforcement', () => {
+  describe('reCAPTCHA enforcement', () => {
     it.each(['thread', 'comment'])(
       'rejects invalid %s assertions before storage',
       async (kind) => {
-        hashguardService.verifyProof.mockResolvedValue(false);
+        recaptchaService.verifyProof.mockResolvedValue(false);
         const req = {
           headers: { 'x-lawcast-client-ip': '203.0.113.10' },
         } as unknown as Request;
@@ -58,7 +58,7 @@ describe('DiscussionsController', () => {
             ? controller.createNoticeThread(1, dto, req)
             : controller.addComment(1, dto, req);
         await expect(action).rejects.toMatchObject({ status: 400 });
-        expect(hashguardService.verifyProof).toHaveBeenCalledWith(
+        expect(recaptchaService.verifyProof).toHaveBeenCalledWith(
           'invalid',
           '203.0.113.10',
           kind === 'thread' ? 'discussion-thread' : 'discussion-comment',
@@ -79,7 +79,7 @@ describe('DiscussionsController', () => {
           {} as Request,
         ),
       ).rejects.toBeDefined();
-      expect(hashguardService.verifyProof).not.toHaveBeenCalled();
+      expect(recaptchaService.verifyProof).not.toHaveBeenCalled();
     });
   });
 

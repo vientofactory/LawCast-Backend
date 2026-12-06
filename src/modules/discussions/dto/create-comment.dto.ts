@@ -12,7 +12,7 @@ export class CreateCommentDto {
   @IsNotEmpty({ message: '보안 검증이 필요합니다.' })
   @MaxLength(4096)
   @ApiProperty({
-    description: 'Single-use Hashguard assertion',
+    description: 'Single-use reCAPTCHA assertion',
     maxLength: 4096,
     writeOnly: true,
   })

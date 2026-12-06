@@ -13,7 +13,7 @@ import {
   UseFilters,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { HashguardService } from '../../shared/hashguard.service';
+import { RecaptchaService } from '../../shared/recaptcha.service';
 import { DiscussionsService } from '../discussions.service';
 import { DiscussionThreadStatus } from '../entities/discussion-thread.entity';
 import { CreateThreadDto } from '../dto/create-thread.dto';
@@ -33,7 +33,7 @@ export class DiscussionsController {
   constructor(
     private readonly discussionsService: DiscussionsService,
     private readonly rateLimitService: DiscussionsRateLimitService,
-    private readonly hashguardService: HashguardService,
+    private readonly recaptchaService: RecaptchaService,
   ) {}
 
   /**
@@ -118,13 +118,13 @@ export class DiscussionsController {
     await this.rateLimitService.assertAllowed(req, 'write');
     const clientIp = IpMaskingUtil.requireClientIp(req);
     if (
-      !(await this.hashguardService.verifyProof(
+      !(await this.recaptchaService.verifyProof(
         dto.proof,
         clientIp,
         'discussion-thread',
       ))
     ) {
-      throw ApiResponseUtils.createPoWFailedException();
+      throw ApiResponseUtils.createVerificationFailedException();
     }
     const data = await this.discussionsService.createThread(
       noticeNum,
@@ -173,13 +173,13 @@ export class DiscussionsController {
     await this.rateLimitService.assertAllowed(req, 'write');
     const clientIp = IpMaskingUtil.requireClientIp(req);
     if (
-      !(await this.hashguardService.verifyProof(
+      !(await this.recaptchaService.verifyProof(
         dto.proof,
         clientIp,
         'discussion-comment',
       ))
     ) {
-      throw ApiResponseUtils.createPoWFailedException();
+      throw ApiResponseUtils.createVerificationFailedException();
     }
     const data = await this.discussionsService.addComment(
       threadId,

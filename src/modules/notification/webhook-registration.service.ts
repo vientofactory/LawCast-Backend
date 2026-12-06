@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Request } from 'express';
 import { WebhookService } from '../webhook/webhook.service';
 import { CreateWebhookDto } from '../webhook/dto/create-webhook.dto';
-import { HashguardService } from '../shared/hashguard.service';
+import { RecaptchaService } from '../shared/recaptcha.service';
 import { WebhookValidationUtils } from '../../utils/webhook-validation.utils';
 import { ApiResponseUtils, ErrorContext } from '../../utils/api-response.utils';
 import { IpMaskingUtil } from '../discussions/utils/ip-masking.util';
@@ -12,7 +12,7 @@ import { NotificationService } from './notification.service';
 export class WebhookRegistrationService {
   constructor(
     private readonly webhookService: WebhookService,
-    private readonly hashguardService: HashguardService,
+    private readonly recaptchaService: RecaptchaService,
     private readonly notificationService: NotificationService,
   ) {}
 
@@ -21,14 +21,14 @@ export class WebhookRegistrationService {
       WebhookValidationUtils.validateDiscordWebhookUrl(createWebhookDto.url);
 
       const clientIp = IpMaskingUtil.requireClientIp(req);
-      const isProofValid = await this.hashguardService.verifyProof(
+      const isProofValid = await this.recaptchaService.verifyProof(
         createWebhookDto.proof,
         clientIp,
         'webhook-registration',
       );
 
       if (!isProofValid) {
-        throw ApiResponseUtils.createPoWFailedException();
+        throw ApiResponseUtils.createVerificationFailedException();
       }
 
       const existingWebhook = await this.webhookService.findByUrl(

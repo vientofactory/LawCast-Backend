@@ -73,7 +73,7 @@ export class IpMaskingUtil {
   /**
    * extractClientIp + reject: throws a 400 when the client IP cannot be
    * determined, so unattributable traffic never reaches business logic
-   * (rate-limit buckets, PoW proofs, author IDs, IP masking).
+   * (rate-limit buckets, verification tokens, author IDs, IP masking).
    */
   static requireClientIp(req: Request): string {
     const clientIp = this.extractClientIp(req);

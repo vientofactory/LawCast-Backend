@@ -14,9 +14,10 @@ export interface AppConfig {
     keyPrefix: string;
     ttl: number;
   };
-  hashguard: {
-    apiUrl: string;
-    apiKey: string;
+  recaptcha: {
+    secretKey: string;
+    hostnames: string[];
+    minScore: number;
   };
   webPush: {
     enabled: boolean;
@@ -607,9 +608,13 @@ export default (): AppConfig => ({
     keyPrefix: process.env.REDIS_KEY_PREFIX || 'lawcast:',
     ttl: parseInt(process.env.REDIS_TTL, 10) || 30 * 60, // 30 minutes (seconds)
   },
-  hashguard: {
-    apiUrl: process.env.HASHGUARD_API_URL || 'https://hashguard.viento.me',
-    apiKey: process.env.HASHGUARD_API_KEY || '',
+  recaptcha: {
+    secretKey: process.env.RECAPTCHA_SECRET_KEY || '',
+    hostnames: (process.env.RECAPTCHA_HOSTNAMES || 'law.viento.me')
+      .split(',')
+      .map((host) => host.trim())
+      .filter(Boolean),
+    minScore: Number(process.env.RECAPTCHA_MIN_SCORE?.trim() || '0.5'),
   },
   webPush: {
     enabled:
