@@ -144,30 +144,43 @@ describe('BatchProcessingService', () => {
     });
 
     it('should wait for ongoing jobs during shutdown', async () => {
-      let jobResolve: () => void;
-      const longRunningJob = () =>
-        new Promise<string>((resolve) => {
-          jobResolve = () => resolve('completed');
+      jest.useFakeTimers({ now: 0 });
+      let jobResolve: (() => void) | undefined;
+
+      try {
+        const longRunningJob = () =>
+          new Promise<string>((resolve) => {
+            jobResolve = () => resolve('completed');
+          });
+        const jobPromise = service.executeBatch([longRunningJob]);
+        const shutdownStartTime = Date.now();
+        let shutdownCompleted = false;
+        const shutdownPromise = service.gracefulShutdown().then(() => {
+          shutdownCompleted = true;
         });
 
-      // Start a long-running job
-      const jobPromise = service.executeBatch([longRunningJob]);
+        // Real timers may fire before Date.now records a full 100ms interval.
+        setTimeout(() => jobResolve?.(), 100);
+        await jest.advanceTimersByTimeAsync(99);
+        expect(shutdownCompleted).toBe(false);
+        expect(service.getBatchJobStatus().jobCount).toBe(1);
 
-      // Start shutdown
-      const shutdownStartTime = Date.now();
-      const shutdownPromise = service.gracefulShutdown();
+        await jest.advanceTimersByTimeAsync(1);
+        await shutdownPromise;
+        const results = await jobPromise;
 
-      // Wait a bit then resolve the job
-      setTimeout(() => {
-        jobResolve();
-      }, 100);
-
-      await shutdownPromise;
-      const results = await jobPromise;
-
-      expect(results[0].success).toBe(true);
-      expect(results[0].data).toBe('completed');
-      expect(Date.now() - shutdownStartTime).toBeGreaterThanOrEqual(100);
+        expect(results[0].success).toBe(true);
+        expect(results[0].data).toBe('completed');
+        expect(Date.now() - shutdownStartTime).toBeGreaterThanOrEqual(100);
+        expect(shutdownCompleted).toBe(true);
+      } finally {
+        // Release the deferred job even when a pending-state assertion fails.
+        await jest.advanceTimersByTimeAsync(0);
+        jobResolve?.();
+        await jest.advanceTimersByTimeAsync(0);
+        service.clearAllTimeouts();
+        jest.useRealTimers();
+      }
     });
 
     it('should implement OnApplicationShutdown interface', async () => {
