@@ -2,7 +2,7 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { CacheService } from '../cache/cache.service';
 import { IpMaskingUtil } from './utils/ip-masking.util';
-import { KeyedSerialQueue } from '../../utils/keyed-serial-queue';
+import { FixedWindowRateLimit } from '../../utils/fixed-window-rate-limit';
 
 export type DiscussionRateLimitBucket = 'read' | 'write';
 export type DiscussionReadRateLimitScope =
@@ -28,7 +28,7 @@ export class DiscussionRateLimitException extends HttpException {
 
 @Injectable()
 export class DiscussionsRateLimitService {
-  private readonly admissions = new KeyedSerialQueue();
+  private readonly limiter: FixedWindowRateLimit;
   private readonly policies: Record<
     DiscussionRateLimitBucket,
     RateLimitPolicy
@@ -39,7 +39,9 @@ export class DiscussionsRateLimitService {
     write: { maxRequests: 10, windowSeconds: 60 },
   };
 
-  constructor(private readonly cacheService: CacheService) {}
+  constructor(cacheService: CacheService) {
+    this.limiter = new FixedWindowRateLimit(cacheService);
+  }
 
   async assertAllowed(
     request: Request,
@@ -53,17 +55,11 @@ export class DiscussionsRateLimitService {
     const ipHash = IpMaskingUtil.hashIp(clientIp);
     const scopeKey = bucket === 'read' ? (scope ?? 'default') : 'default';
     const key = `discussion_rate_limit:v2:${bucket}:${scopeKey}:${ipHash}`;
-    await this.admissions.run(key, async () => {
-      const currentCount = (await this.cacheService.getNumber(key)) ?? 0;
-      if (currentCount >= policy.maxRequests) {
-        throw new DiscussionRateLimitException(policy.windowSeconds);
-      }
-
-      await this.cacheService.setNumber(
-        key,
-        currentCount + 1,
-        policy.windowSeconds * 1000,
-      );
-    });
+    const retryAfter = await this.limiter.consume(
+      key,
+      policy.maxRequests,
+      policy.windowSeconds,
+    );
+    if (retryAfter > 0) throw new DiscussionRateLimitException(retryAfter);
   }
 }

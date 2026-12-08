@@ -1,3 +1,6 @@
+beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(0));
+afterEach(() => jest.restoreAllMocks());
+
 import {
   ApiReadRateLimitException,
   ApiReadRateLimitService,
