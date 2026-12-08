@@ -91,6 +91,7 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
   let server: http.Server;
   let baseUrl = '';
   let originalDomain = palConfig.DOMAIN;
+  let resetPalNavigation = false;
   let requestLog: Array<{ path: string; dest: string | undefined }> = [];
 
   let dataSource: DataSource;
@@ -107,22 +108,6 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
 
   const requestsTo = (path: string): number =>
     requestLog.filter((entry) => entry.path === path).length;
-
-  /**
-   * A loopback URL nothing is listening on, so a real navigation fails at the
-   * connection layer (net::ERR_CONNECTION_REFUSED). Chromium treats very low
-   * ports as unsafe and short-circuits them before any connection attempt, so
-   * the port is reserved and released rather than hard-coded.
-   */
-  const closedLoopbackUrl = async (): Promise<string> => {
-    const probe = http.createServer();
-    await new Promise<void>((resolve) =>
-      probe.listen(0, '127.0.0.1', () => resolve()),
-    );
-    const port = (probe.address() as AddressInfo).port;
-    await new Promise<void>((resolve) => probe.close(() => resolve()));
-    return `http://127.0.0.1:${port}`;
-  };
 
   const createChangeTrackingMock = () => ({
     getCompleteNoticeChangeTimeline: jest.fn().mockResolvedValue([]),
@@ -147,6 +132,11 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
       });
 
       if (url.pathname === PAL_CONTENT_PATH) {
+        if (resetPalNavigation) {
+          // Keep the listener bound: released probe ports can be reclaimed by Chromium.
+          req.socket.resetAndDestroy();
+          return;
+        }
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         res.end(contentPageHtml);
         return;
@@ -206,6 +196,7 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
     }
 
     requestLog = [];
+    resetPalNavigation = false;
     await dataSource.getRepository(NoticeArchive).clear();
     await dataSource.getRepository(NoticeArchiveSnapshotState).clear();
     await dataSource.getRepository(NoticeArchiveIntegrityCheck).clear();
@@ -326,9 +317,8 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
         APP_CONSTANTS.ARCHIVE_SYNC.BACKFILL_MIN_NOTICE_NUM + 2,
         baseUrl,
       );
-      // Closed port: the browser attempt is refused, so this exercises the
-      // real net::ERR_CONNECTION_REFUSED path rather than a stub.
-      setPalDomain(await closedLoopbackUrl());
+      // Reset the real document connection without releasing its owned port.
+      resetPalNavigation = true;
 
       try {
         const saved = await service.archiveNotices([notice]);
@@ -345,7 +335,7 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
         expect(row.screenshotCaptureStatus).toBe('failed');
         expect(row.screenshotCaptureError).toContain('browser_error');
         expect(row.screenshotCaptureError).toContain(
-          'net::ERR_CONNECTION_REFUSED',
+          'net::ERR_CONNECTION_RESET',
         );
 
         expect(loggerWarnSpy).toHaveBeenCalledWith(
@@ -354,15 +344,15 @@ describe('Inline PAL screenshot capture (real browser e2e)', () => {
           ),
         );
 
-        // The browser never reached the loopback server on this attempt.
-        expect(documentNavigations(PAL_CONTENT_PATH)).toBe(0);
-        expect(requestsTo(PAL_CONTENT_PATH)).toBe(0);
+        // Observe the real failed requests, including any automatic browser retries.
+        expect(documentNavigations(PAL_CONTENT_PATH)).toBeGreaterThan(0);
+        expect(requestsTo(PAL_CONTENT_PATH)).toBeGreaterThan(0);
 
         const retryable =
           await noticeArchiveService.getNoticesWithMissingScreenshots(10);
         expect(retryable.map((item) => item.num)).toContain(notice.num);
       } finally {
-        setPalDomain(baseUrl);
+        resetPalNavigation = false;
       }
     },
     120_000,

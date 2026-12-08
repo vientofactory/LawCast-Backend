@@ -1,3 +1,6 @@
+beforeEach(() => jest.spyOn(Date, 'now').mockReturnValue(0));
+afterEach(() => jest.restoreAllMocks());
+
 import type { Request } from 'express';
 import {
   DiscussionRateLimitException,
@@ -22,7 +25,7 @@ describe('DiscussionsRateLimitService', () => {
 
     expect(cacheService.setNumber).toHaveBeenCalledWith(
       expect.stringMatching(
-        /^discussion_rate_limit:v2:write:default:[a-f0-9]{64}$/,
+        /^discussion_rate_limit:v2:write:default:[a-f0-9]{64}:window:0$/,
       ),
       1,
       60_000,
@@ -80,7 +83,7 @@ describe('DiscussionsRateLimitService', () => {
 
     expect(cacheService.setNumber).toHaveBeenCalledWith(
       expect.stringMatching(
-        /^discussion_rate_limit:v2:read:all-threads:[a-f0-9]{64}$/,
+        /^discussion_rate_limit:v2:read:all-threads:[a-f0-9]{64}:window:0$/,
       ),
       300,
       60_000,

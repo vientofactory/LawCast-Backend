@@ -1,4 +1,4 @@
-import { KeyedSerialQueue } from '../../utils/keyed-serial-queue';
+import { FixedWindowRateLimit } from '../../utils/fixed-window-rate-limit';
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { CacheService } from '../cache/cache.service';
@@ -9,7 +9,7 @@ type ApiReadRateLimitBucket = 'standard' | 'expensive';
 
 @Injectable()
 export class ApiReadRateLimitService {
-  private readonly admissions = new KeyedSerialQueue();
+  private readonly limiter: FixedWindowRateLimit;
   private readonly logger = LoggerUtils.getContextLogger(
     ApiReadRateLimitService.name,
   );
@@ -21,7 +21,9 @@ export class ApiReadRateLimitService {
     expensive: { maxRequests: 30, windowSeconds: 60 },
   };
 
-  constructor(private readonly cacheService: CacheService) {}
+  constructor(cacheService: CacheService) {
+    this.limiter = new FixedWindowRateLimit(cacheService);
+  }
 
   /**
    * True when the request carries no forwarded client identity at all, i.e.
@@ -56,19 +58,12 @@ export class ApiReadRateLimitService {
     const clientKey = IpMaskingUtil.hashIp(clientIp);
 
     const cacheKey = `api_read_rate_limit:v1:${bucket}:${clientKey}`;
-    await this.admissions.run(cacheKey, async () => {
-      const currentCount = (await this.cacheService.getNumber(cacheKey)) ?? 0;
-
-      if (currentCount >= policy.maxRequests) {
-        throw new ApiReadRateLimitException(policy.windowSeconds);
-      }
-
-      await this.cacheService.setNumber(
-        cacheKey,
-        currentCount + 1,
-        policy.windowSeconds * 1_000,
-      );
-    });
+    const retryAfter = await this.limiter.consume(
+      cacheKey,
+      policy.maxRequests,
+      policy.windowSeconds,
+    );
+    if (retryAfter > 0) throw new ApiReadRateLimitException(retryAfter);
   }
 }
 
