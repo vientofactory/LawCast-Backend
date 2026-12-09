@@ -7,7 +7,8 @@ import { OllamaClientService } from './ollama-client.service';
 describe('Ollama health deadlines with a real local HTTP dependency', () => {
   let server: Server;
   let service: OllamaClientService;
-  let mode: 'hang' | 'trickle' | 'healthy';
+  let mode: 'hang' | 'trickle' | 'healthy' | 'unhealthy';
+  let createService: (healthTimeoutMs?: number) => OllamaClientService;
   let probes: number;
   let closed: Promise<void>;
   let resolveClosed: () => void;
@@ -24,6 +25,10 @@ describe('Ollama health deadlines with a real local HTTP dependency', () => {
         probes++;
         if (mode === 'healthy') {
           response.end(JSON.stringify({ models: [{ name: 'fixture' }] }));
+          return;
+        }
+        if (mode === 'unhealthy') {
+          response.writeHead(503).end(JSON.stringify({ error: 'unavailable' }));
           return;
         }
         const finish = setTimeout(() => response.end('{"models":[]}'), 1000);
@@ -57,11 +62,13 @@ describe('Ollama health deadlines with a real local HTTP dependency', () => {
       'ollama.apiUrl': `http://127.0.0.1:${address.port}`,
       'ollama.model': 'fixture',
       'ollama.timeout': 1800000,
-      'ollama.healthTimeoutMs': 80,
     };
-    service = new OllamaClientService({
-      get: (key: string) => config[key],
-    } as ConfigService);
+    createService = (healthTimeoutMs = 80) =>
+      new OllamaClientService({
+        get: (key: string) =>
+          key === 'ollama.healthTimeoutMs' ? healthTimeoutMs : config[key],
+      } as ConfigService);
+    service = createService();
   });
 
   afterEach(async () => {
@@ -83,12 +90,19 @@ describe('Ollama health deadlines with a real local HTTP dependency', () => {
   );
 
   it('shares a failed cold probe across callers and can recover on the next forced check', async () => {
+    // Coalescing is independent of the 80ms deadline exercised above.
+    // Use the production health budget and a real HTTP failure, not a scheduling race.
+    service = createService(2000);
+    mode = 'unhealthy';
     const results = await Promise.all(
       Array.from({ length: 16 }, () => service.getMetrics()),
     );
     expect(probes).toBe(1);
     expect(
       results.every((result) => result.health.status === 'unhealthy'),
+    ).toBe(true);
+    expect(
+      results.every((result) => result.health.error?.includes('503')),
     ).toBe(true);
     mode = 'healthy';
     const recovered = await service.getMetrics({ forceHealthCheck: true });
