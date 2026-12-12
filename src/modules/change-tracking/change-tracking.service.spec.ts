@@ -41,6 +41,9 @@ function auditFixture(
 describe('ChangeTrackingService (diffchain batching)', () => {
   const createService = () => {
     const notificationBatchService = {
+      flushPendingNotifications: jest
+        .fn<() => Promise<void>>()
+        .mockResolvedValue(undefined),
       processChangeNotificationBatch: jest
         .fn<(...args: any[]) => Promise<string>>()
         .mockResolvedValue('job-change-1'),

@@ -39,6 +39,7 @@ import { logChainAuditResult } from './change-tracking-chain-audit.utils';
 import { delayMs } from '../../utils/async-delay.utils';
 import { logAndBridge } from '../../utils/bridge-log.utils';
 import { isUniqueConstraintConflictError } from '../../utils/db-error.utils';
+import { evaluateChangeNotification } from '../notification/change-notification-policy';
 
 interface AppendChangeEventInput {
   noticeNum: number;
@@ -71,7 +72,14 @@ interface DispatchChangeNotificationInput {
   event: NoticeChangeEvent;
   subject: string;
   changedFields: string[];
-  changeDetails?: Array<{ fieldPath: string; changeType: ChangeDetailType }>;
+  changeDetails?: Array<{
+    fieldPath: string;
+    changeType: ChangeDetailType;
+    beforeValue?: string | null;
+    afterValue?: string | null;
+  }>;
+  beforeSnapshot?: Readonly<Record<string, unknown>>;
+  afterSnapshot?: Readonly<Record<string, unknown>>;
 }
 
 interface ChangeTimelineQuery {
@@ -228,6 +236,7 @@ export class ChangeTrackingService implements OnModuleDestroy {
   private readonly queuedChangeNotifications: ChangeNotificationPayload[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
   private isFlushingQueuedNotifications = false;
+  private notificationFlushCompletion: Promise<void> = Promise.resolve();
   private notificationCollectionDepth = 0;
   private notificationSuppressionDepth = 0;
   private sqliteAppendQueue: Promise<void> = Promise.resolve();
@@ -868,6 +877,40 @@ export class ChangeTrackingService implements OnModuleDestroy {
       return;
     }
 
+    const decision = evaluateChangeNotification({
+      changedFields: input.changedFields,
+      details: input.changeDetails,
+      before: input.beforeSnapshot,
+      after: input.afterSnapshot,
+      detectedAt: input.event.detectedAt.toISOString(),
+      eventType: input.event.eventType,
+    });
+    if (!decision.deliver) {
+      LoggerUtils.debugDev(
+        ChangeTrackingService.name,
+        `Skipped insignificant change event=${input.event.id} policy=${decision.policyVersion} reasons=${decision.fieldDecisions.map((field) => field.reason).join(',')}`,
+      );
+      return;
+    }
+
+    // Preserve legacy routing when a caller has not supplied complete values.
+    const hasCompleteValues = input.changeDetails?.every(
+      (detail) =>
+        detail.beforeValue !== undefined && detail.afterValue !== undefined,
+    );
+    let notificationCategory: ChangeNotificationPayload['notificationCategory'];
+    if (hasCompleteValues && decision.reason !== 'incomplete_input') {
+      notificationCategory =
+        decision.semanticEvents.includes('source_deleted') ||
+        input.event.source === NoticeChangeSource.ARCHIVE_SOURCE_MISSING
+          ? 'deleted'
+          : decision.semanticEvents.includes('consultation_ended')
+            ? 'ended'
+            : decision.semanticEvents.includes('pal_target_available')
+              ? 'transition'
+              : 'regular';
+    }
+
     // contentId only appears once the National Assembly (PAL) enriches an
     // NSM-origin notice, so its addition marks the NSM->PAL transition.
     const isNsmToPalTransition =
@@ -881,12 +924,13 @@ export class ChangeTrackingService implements OnModuleDestroy {
       subject: input.subject,
       eventType: input.event.eventType,
       source: input.event.source,
-      changedFields: input.changedFields,
+      changedFields: decision.visibleFields,
       eventHash: input.event.eventHash,
       eventHeight: input.event.eventHeight,
       eventId: input.event.id,
       detectedAt: input.event.detectedAt.toISOString(),
       isNsmToPalTransition,
+      ...(notificationCategory ? { notificationCategory } : {}),
     };
 
     this.queuedChangeNotifications.push(payload);
@@ -929,12 +973,16 @@ export class ChangeTrackingService implements OnModuleDestroy {
   }
 
   async flushQueuedChangeNotificationsNow(): Promise<void> {
-    if (this.flushTimer) {
-      clearTimeout(this.flushTimer);
-      this.flushTimer = null;
-    }
-
-    await this.flushQueuedChangeNotifications();
+    const completion = this.notificationFlushCompletion.then(async () => {
+      if (this.flushTimer) {
+        clearTimeout(this.flushTimer);
+        this.flushTimer = null;
+      }
+      await this.flushQueuedChangeNotifications();
+    });
+    // A failed flush must not poison later admission; callers still observe its result.
+    this.notificationFlushCompletion = completion.catch(() => undefined);
+    await completion;
   }
 
   private scheduleQueuedChangeNotificationFlush(): void {
@@ -948,7 +996,7 @@ export class ChangeTrackingService implements OnModuleDestroy {
 
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
-      void this.flushQueuedChangeNotifications();
+      void this.flushQueuedChangeNotificationsNow();
     }, 100);
   }
 
@@ -1608,9 +1656,16 @@ export class ChangeTrackingService implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.auditShuttingDown = true;
     const active = this.activeAudit;
-    if (!active) return;
-    active.controller.abort();
-    await Promise.allSettled([active.work]);
+    active?.controller.abort();
+    const hasQueuedNotifications =
+      this.queuedChangeNotifications.length > 0 ||
+      this.isFlushingQueuedNotifications;
+    this.notificationCollectionDepth = 0;
+    await this.flushQueuedChangeNotificationsNow();
+    if (hasQueuedNotifications && this.notificationBatchService) {
+      await this.notificationBatchService.flushPendingNotifications();
+    }
+    if (active) await Promise.allSettled([active.work]);
   }
 
   private parseDiffSummary(
