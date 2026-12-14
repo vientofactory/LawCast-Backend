@@ -12,6 +12,7 @@ consultation helper만 CLI에 묶습니다. Nest bootstrap이나 전송 서비�
 - 네트워크는 `none`, root filesystem은 read-only이며 capabilities를 제거합니다.
   기존 백엔드의 비특권 UID/GID로 실행합니다. CPU 0.25개, 메모리 384 MiB,
   PID 64개로 제한하고 Docker 로그는 5 MiB씩 3개만 유지합니다.
+  SQLite 집계 정렬에는 32 MiB의 비실행 임시 RAM filesystem을 제공합니다.
 - 증거는 별도 비공개 디렉터리에 저장하며, DB/WAL 합계 2 GiB를 넘으면 수집을
   보류하고 오류를 표시합니다. 원래 증거를 자동 삭제하지 않습니다.
 - 재부팅 후에는 Docker의 `unless-stopped` 정책으로 재시작합니다.
@@ -72,6 +73,8 @@ backlog가 있으면 50 ms 간격으로 다음 작은 페이지를 처리합니�
 `scripts/install-notification-shadow.sh /root/lawcast/_workspace/notification-policy-shadow/<run>`을
 실행합니다. 기존 observer가 있으면 덮어쓰지 않습니다. 정확한 실행 디렉터리와
 초기 실측 결과는 작업 검증 기록을 기준으로 확인합니다.
+중지한 observer의 evidence를 복사해 재개할 때에는 같은 bundle SHA인지를 먼저
+검사합니다. 임의의 새 후보로 기존 관측 기간이나 표본을 이어 붙이지 않습니다.
 
 ```bash
 docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' lawcast-notification-shadow

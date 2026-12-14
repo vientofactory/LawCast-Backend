@@ -31,14 +31,31 @@ for kind, inside in [('uid', 1001), ('gid', 65533)]:
 print(':'.join(result))
 PY
 )
-mkdir -m 700 evidence
-chown "$mapping" evidence
 fingerprint=$(sha256sum observer.cjs | cut -d ' ' -f 1)
+if test -e evidence; then
+  test -d evidence
+  test ! -L evidence
+  python3 - "$directory/evidence/evidence.sqlite" "$fingerprint" <<'PY'
+import sqlite3
+import sys
+connection = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
+try:
+    actual = connection.execute("SELECT value FROM metadata WHERE key='fingerprint'").fetchone()
+    assert actual and actual[0] == sys.argv[2], 'Resume candidate fingerprint differs'
+finally:
+    connection.close()
+PY
+else
+  mkdir -m 700 evidence
+fi
+chown "$mapping" evidence
+chmod 700 evidence
 docker run --detach --name lawcast-notification-shadow \
   --label "lawcast.shadow.artifact=$fingerprint" \
   --restart unless-stopped --read-only --network none \
   --user 1001:65533 --cpus 0.25 --memory 384m --memory-swap 384m \
   --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges:true \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
   --log-driver json-file --log-opt max-size=5m --log-opt max-file=3 \
   --mount type=volume,src=lawcast_lawcast_db,dst=/source,readonly \
   --mount "type=bind,src=$directory,dst=/observer,readonly" \
