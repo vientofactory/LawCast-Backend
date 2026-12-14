@@ -337,4 +337,16 @@ describe('read-only notification policy shadow observation', () => {
     expect(() => observer!.poll()).toThrow('Committed source cursor changed');
     expect(observer.cursor).toBe(2);
   });
+  it('keeps a bounded temporary filesystem alongside the read-only source and network isolation', () => {
+    const installer = readFileSync(
+      join(process.cwd(), 'scripts/install-notification-shadow.sh'),
+      'utf8',
+    );
+    expect(installer).toContain('--tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m');
+    expect(installer).toContain(
+      '--restart unless-stopped --read-only --network none',
+    );
+    expect(installer).toContain('src=lawcast_lawcast_db,dst=/source,readonly');
+    expect(installer).toContain('Resume candidate fingerprint differs');
+  });
 });
