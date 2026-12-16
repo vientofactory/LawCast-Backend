@@ -25,6 +25,7 @@ export interface ChangeNotificationPayload {
   eventId?: number;
   detectedAt?: string;
   isNsmToPalTransition?: boolean;
+  notificationCategory?: 'regular' | 'ended' | 'transition' | 'deleted';
 }
 
 export interface AdminAnnouncementPayload {

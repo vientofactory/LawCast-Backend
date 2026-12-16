@@ -2709,7 +2709,14 @@ export class NoticeArchiveService {
           changeDetails: built.diff.details.map((detail) => ({
             fieldPath: detail.fieldPath,
             changeType: detail.changeType,
+            beforeValue: detail.beforeValue,
+            afterValue: detail.afterValue,
           })),
+          ...this.buildChangeNotificationContext(
+            canonicalBeforeSnapshot,
+            canonicalAfterSnapshot ?? afterSnapshot,
+            built.diff.details,
+          ),
         })
         .catch((dispatchError) => {
           const warnMessage = `Failed to dispatch change notification for event ${event.id}: ${(dispatchError as Error).message}`;
@@ -2942,6 +2949,28 @@ export class NoticeArchiveService {
     }
   }
 
+  private buildChangeNotificationContext(
+    beforeSnapshot: Record<string, unknown> | null,
+    afterSnapshot: Record<string, unknown>,
+    details: ReadonlyArray<{
+      fieldPath: string;
+      beforeValue: string | null;
+      afterValue: string | null;
+    }>,
+  ): {
+    beforeSnapshot: Record<string, unknown>;
+    afterSnapshot: Record<string, unknown>;
+  } {
+    const before = { ...beforeSnapshot };
+    const after = { ...afterSnapshot };
+    // Detail values are the authoritative normalized values persisted with the event.
+    for (const detail of details) {
+      before[detail.fieldPath] = detail.beforeValue;
+      after[detail.fieldPath] = detail.afterValue;
+    }
+    return { beforeSnapshot: before, afterSnapshot: after };
+  }
+
   private async appendExplicitEventWithDiff(input: {
     noticeNum: number;
     source: NoticeChangeSource;
@@ -3003,7 +3032,14 @@ export class NoticeArchiveService {
         changeDetails: built.diff.details.map((detail) => ({
           fieldPath: detail.fieldPath,
           changeType: detail.changeType,
+          beforeValue: detail.beforeValue,
+          afterValue: detail.afterValue,
         })),
+        ...this.buildChangeNotificationContext(
+          input.beforeSnapshot,
+          input.afterSnapshot,
+          built.diff.details,
+        ),
       })
       .catch((dispatchError) => {
         this.logger.warn(

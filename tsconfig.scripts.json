@@ -7,6 +7,9 @@
     "noEmit": true,
     "rootDir": "."
   },
-  "include": ["scripts/run-ci-tests.ts"],
+  "include": [
+    "scripts/run-ci-tests.ts",
+    "scripts/notification-policy-shadow.ts"
+  ],
   "exclude": ["node_modules", "dist"]
 }
