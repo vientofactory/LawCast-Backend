@@ -26,6 +26,8 @@ for source in ('src/modules/notification/change-notification-policy.ts', 'src/ut
 PY
 cd "$directory"
 sha256sum -c SHA256SUMS
+chmod 0555 "$directory"
+chmod 0444 observer.cjs
 image=$(docker inspect --format '{{.Image}}' "$name")
 archive="$name-previous-$(basename "$directory")"
 if docker inspect "$archive" >/dev/null 2>&1; then

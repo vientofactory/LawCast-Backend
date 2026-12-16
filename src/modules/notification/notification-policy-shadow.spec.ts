@@ -703,11 +703,15 @@ describe('read-only notification policy shadow observation', () => {
     );
     expect(installer).toContain('src=lawcast_lawcast_db,dst=/source,readonly');
     expect(installer).toContain('Resume candidate fingerprint differs');
+    expect(installer).toContain('chmod 0555 "$directory"');
+    expect(installer).toContain('chmod 0444 observer.cjs');
     const upgrade = readFileSync(
       join(process.cwd(), 'scripts/upgrade-notification-shadow.sh'),
       'utf8',
     );
     expect(upgrade).toContain('source.backup(target)');
+    expect(upgrade).toContain('chmod 0555 "$directory"');
+    expect(upgrade).toContain('chmod 0444 observer.cjs');
     expect(upgrade).toContain("'Policy/helper changed: start a new cohort'");
     expect(upgrade).toContain('trap rollback EXIT');
     expect(upgrade).toContain('docker rename "$archive" "$name"');

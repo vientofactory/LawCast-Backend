@@ -50,6 +50,8 @@ else
 fi
 chown "$mapping" evidence
 chmod 700 evidence
+chmod 0555 "$directory"
+chmod 0444 observer.cjs
 docker run --detach --name lawcast-notification-shadow \
   --label "lawcast.shadow.artifact=$fingerprint" \
   --restart unless-stopped --read-only --network none \
