@@ -8,12 +8,19 @@ import {
 } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { NotificationPolicyShadow } from '../src/modules/notification/notification-policy-shadow';
+import {
+  NotificationPolicyShadow,
+  type ShadowReviewTarget,
+} from '../src/modules/notification/notification-policy-shadow';
 
 const [source, output, mode = 'watch', reviewFile] = process.argv.slice(2);
-if (!source || !output || !['watch', 'once', 'review'].includes(mode)) {
+if (
+  !source ||
+  !output ||
+  !['watch', 'once', 'review', 'upgrade'].includes(mode)
+) {
   throw new Error(
-    'Usage: notification-policy-shadow SOURCE_DB OUTPUT_DIRECTORY [watch|once|review FILE]',
+    'Usage: notification-policy-shadow SOURCE_DB OUTPUT_DIRECTORY [watch|once|review FILE|upgrade PREVIOUS_SHA256]',
   );
 }
 const directory = resolve(output);
@@ -25,8 +32,18 @@ if (resolve(source) === evidence || dirname(resolve(source)) === directory) {
 const fingerprint = createHash('sha256')
   .update(readFileSync(resolve(process.argv[1])))
   .digest('hex');
+if (
+  mode === 'upgrade' &&
+  (!reviewFile ||
+    !/^[a-f0-9]{64}$/.test(reviewFile) ||
+    !statSync(evidence).isFile())
+)
+  throw new Error(
+    'Upgrade requires a copied evidence database and exact previous SHA256',
+  );
 const observer = new NotificationPolicyShadow(resolve(source), evidence, {
   fingerprint,
+  ...(mode === 'upgrade' ? { upgradeFromFingerprint: reviewFile } : {}),
 });
 let stopping = false;
 const shutdown = new AbortController();
@@ -48,6 +65,17 @@ function publish(name: string, value: unknown): void {
 async function main(): Promise<void> {
   let cycles = 0;
   try {
+    if (mode === 'upgrade') {
+      publish('report.json', observer.report());
+      console.log(
+        JSON.stringify({
+          upgradedFrom: reviewFile,
+          fingerprint,
+          cursor: observer.cursor,
+        }),
+      );
+      return;
+    }
     if (mode === 'review') {
       if (!reviewFile) throw new Error('Review JSON file is required');
       const rows: unknown = JSON.parse(readFileSync(reviewFile, 'utf8'));
@@ -63,6 +91,10 @@ async function main(): Promise<void> {
             typeof item.reviewer !== 'string' ||
             typeof item.verdict !== 'string' ||
             typeof item.rationale !== 'string' ||
+            (item.target !== undefined &&
+              !['event_suppression', 'digest_projection'].includes(
+                String(item.target),
+              )) ||
             item.rationale.length > 4000 ||
             seen.has(Number(item.eventId))
           )
@@ -73,6 +105,7 @@ async function main(): Promise<void> {
             item.reviewer,
             item.verdict,
             item.rationale,
+            (item.target ?? 'event_suppression') as ShadowReviewTarget,
           );
         }
         observer.evidence.exec('COMMIT');
@@ -105,6 +138,14 @@ async function main(): Promise<void> {
           publish('report.json', report);
           publish('review-prospective.json', observer.samples(true));
           publish('review-baseline.json', observer.samples(false));
+          publish(
+            'review-projection-prospective.json',
+            observer.samples(true, 300, 'digest_projection'),
+          );
+          publish(
+            'review-projection-baseline.json',
+            observer.samples(false, 300, 'digest_projection'),
+          );
           console.log(
             JSON.stringify({
               at: new Date().toISOString(),

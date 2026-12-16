@@ -31,10 +31,16 @@ interface NoticeState {
 
 export interface ShadowOptions {
   fingerprint: string;
+  upgradeFromFingerprint?: string;
   now?: () => Date;
   evaluate?: typeof evaluateChangeNotification;
   beforeCommit?: () => void;
 }
+
+export type ShadowReviewTarget = 'event_suppression' | 'digest_projection';
+
+const projectionPredicate = `d.deliver=1 AND EXISTS
+  (SELECT 1 FROM omitted_fields f WHERE f.event_id=d.event_id)`;
 
 /** Owns a separate evidence database; the source connection is always read-only. */
 export class NotificationPolicyShadow {
@@ -90,8 +96,19 @@ export class NotificationPolicyShadow {
     `);
     const fingerprint = this.meta('fingerprint');
     if (fingerprint && fingerprint !== options.fingerprint) {
+      try {
+        if (fingerprint !== options.upgradeFromFingerprint)
+          throw new Error('Candidate changed: use a new evidence directory');
+        this.upgrade(fingerprint);
+      } catch (error) {
+        this.close();
+        throw error;
+      }
+    } else if (options.upgradeFromFingerprint) {
       this.close();
-      throw new Error('Candidate changed: use a new evidence directory');
+      throw new Error(
+        'Upgrade requires the exact previous, different fingerprint',
+      );
     }
     if (!fingerprint) {
       const first = this.first();
@@ -107,6 +124,50 @@ export class NotificationPolicyShadow {
         this.evidence.exec('ROLLBACK');
         throw error;
       }
+    }
+    // The cohorts are disjoint, so one event still owns exactly one review.
+    if (
+      !this.evidence
+        .prepare('PRAGMA table_info(reviews)')
+        .all()
+        .some((column) => column.name === 'target')
+    )
+      this.evidence.exec(
+        "ALTER TABLE reviews ADD COLUMN target TEXT NOT NULL DEFAULT 'event_suppression'",
+      );
+    this.evidence.exec(`CREATE VIEW IF NOT EXISTS omitted_fields AS
+      SELECT d.event_id,d.prospective,d.deliver,j.value field_path,
+        json_extract(f.value,'$.kind') kind,json_extract(f.value,'$.reason') reason
+      FROM decisions d,json_each(d.input_json,'$.changedFields') j
+      LEFT JOIN json_each(d.result_json,'$.fieldDecisions') f
+        ON json_extract(f.value,'$.fieldPath')=j.value
+      WHERE d.eligible=1 AND NOT EXISTS
+        (SELECT 1 FROM json_each(d.result_json,'$.visibleFields') v WHERE v.value=j.value)`);
+  }
+
+  /** Only an explicit upgrade of a copied ledger may retain its original cohort. */
+  private upgrade(previousFingerprint: string): void {
+    this.evidence.exec('BEGIN IMMEDIATE');
+    try {
+      // Prove exact decision parity for every recorded input, not just a policy version label.
+      for (const row of this.evidence
+        .prepare(
+          'SELECT input_json,result_json FROM decisions ORDER BY event_id',
+        )
+        .iterate()) {
+        const actual = this.evaluate(JSON.parse(String(row.input_json)));
+        if (JSON.stringify(actual) !== String(row.result_json))
+          throw new Error(
+            'Upgrade changes recorded policy decisions; start a new cohort',
+          );
+      }
+      this.setMeta('previousFingerprint', previousFingerprint);
+      this.setMeta('fingerprint', this.options.fingerprint);
+      this.setMeta('observerUpgradedAt', this.now().toISOString());
+      this.evidence.exec('COMMIT');
+    } catch (error) {
+      this.evidence.exec('ROLLBACK');
+      throw error;
     }
   }
 
@@ -370,27 +431,8 @@ export class NotificationPolicyShadow {
         )
         .get()!.n,
     );
-    const sampled = this.evidence
-      .prepare(
-        `SELECT event_id FROM decisions
-      WHERE eligible=1 AND prospective=1 AND deliver=0 ORDER BY sample_rank LIMIT 300`,
-      )
-      .all()
-      .map((r) => Number(r.event_id));
-    const reviews = this.evidence
-      .prepare(
-        `SELECT r.* FROM reviews r JOIN decisions d USING(event_id)
-      WHERE d.prospective=1 AND d.eligible=1 AND d.deliver=0`,
-      )
-      .all();
-    const reviewed = sampled.filter((id) =>
-      reviews.some(
-        (r) => Number(r.event_id) === id && r.verdict === 'acceptable',
-      ),
-    );
-    const falseNegatives = reviews.filter(
-      (r) => r.verdict === 'false_negative',
-    ).length;
+    const suppression = this.reviewSummary('event_suppression');
+    const projection = this.reviewSummary('digest_projection');
     const ageHours =
       (this.now().getTime() - new Date(this.meta('startedAt')!).getTime()) /
       3600000;
@@ -414,10 +456,13 @@ export class NotificationPolicyShadow {
     if (ageHours < 168) reasons.push('less_than_7_days');
     if (live < 1000)
       reasons.push('fewer_than_1000_prospective_eligible_events');
-    if (sampled.length < 300 || reviewed.length < 300)
+    if (suppression.sampleSize < 300 || suppression.reviewed < 300)
       reasons.push('prospective_random_suppression_review_incomplete');
-    if (falseNegatives) reasons.push('confirmed_false_negative');
-    if (reviews.some((r) => r.verdict === 'uncertain'))
+    if (projection.sampleSize < 300 || projection.reviewed < 300)
+      reasons.push('prospective_random_projection_review_incomplete');
+    if (suppression.falseNegatives || projection.falseNegatives)
+      reasons.push('confirmed_false_negative');
+    if (suppression.uncertain || projection.uncertain)
       reasons.push('uncertain_review');
     if (violations) reasons.push('mechanical_invariant_violation');
     if (
@@ -438,15 +483,33 @@ export class NotificationPolicyShadow {
       ageHours,
       prospectiveEligible: live,
       violations,
-      confirmedFalseNegatives: falseNegatives,
-      randomProspectiveSampleSize: sampled.length,
-      randomProspectiveReviewed: reviewed.length,
-      zeroMissUpper95:
-        falseNegatives === 0 &&
-        reviewed.length === 300 &&
-        sampled.length === 300
-          ? 1 - Math.pow(0.05, 1 / reviewed.length)
-          : null,
+      confirmedFalseNegatives:
+        suppression.falseNegatives + projection.falseNegatives,
+      randomProspectiveSampleSize: suppression.sampleSize,
+      randomProspectiveReviewed: suppression.reviewed,
+      zeroMissUpper95: suppression.zeroMissUpper95,
+      digestProjection: {
+        ...projection,
+        groups: this.evidence
+          .prepare(
+            `SELECT d.prospective,count(*) events,
+          sum(json_array_length(d.input_json,'$.changedFields')) inputFields,
+          sum(json_array_length(d.result_json,'$.visibleFields')) visibleFields,
+          sum((SELECT count(*) FROM omitted_fields f WHERE f.event_id=d.event_id)) omittedFields
+          FROM decisions d WHERE eligible=1 AND ${projectionPredicate}
+          GROUP BY d.prospective`,
+          )
+          .all(),
+      },
+      omittedFieldCounts: this.evidence
+        .prepare(
+          `SELECT prospective,deliver,
+        field_path,kind,reason,count(*) count FROM omitted_fields
+        GROUP BY prospective,deliver,field_path,kind,reason`,
+        )
+        .all(),
+      observerUpgradedAt: this.meta('observerUpgradedAt') ?? null,
+      previousFingerprint: this.meta('previousFingerprint') ?? null,
       policyLatencyMs: { p50: p(0.5), p95: p(0.95), p99: p(0.99) },
       semanticEventCoverage: this.evidence
         .prepare(
@@ -467,18 +530,103 @@ export class NotificationPolicyShadow {
       limitations: [
         'Counterfactual event decisions, not actual notification receipts or runtime suppression state.',
         'Mechanical invariants do not establish legal significance or false-negative absence.',
-        'The random prospective sample is a separate review queue; no automatic labels are assigned.',
+        'Suppression and digest projection use separate event-level random review cohorts; all omitted fields of a sampled event require review.',
+        'Each confidence bound applies only to its own cohort, not independent fields or the combined policy; no automatic labels are assigned.',
       ],
     };
   }
 
-  samples(prospective: boolean, limit = 300): unknown[] {
+  private reviewSummary(target: ShadowReviewTarget): {
+    sampleSize: number;
+    reviewed: number;
+    falseNegatives: number;
+    uncertain: number;
+    zeroMissUpper95: number | null;
+  } {
+    const sampled = this.sampleIds(true, 300, target);
+    const reviews = this.evidence
+      .prepare('SELECT * FROM reviews WHERE target=?')
+      .all(target);
+    const reviewed = sampled.filter((id) =>
+      reviews.some(
+        (r) => Number(r.event_id) === id && r.verdict === 'acceptable',
+      ),
+    ).length;
+    const falseNegatives = reviews.filter(
+      (r) => r.verdict === 'false_negative',
+    ).length;
+    const uncertain = reviews.filter((r) => r.verdict === 'uncertain').length;
+    return {
+      sampleSize: sampled.length,
+      reviewed,
+      falseNegatives,
+      uncertain,
+      zeroMissUpper95:
+        sampled.length === 300 &&
+        reviewed === 300 &&
+        !falseNegatives &&
+        !uncertain
+          ? 1 - Math.pow(0.05, 1 / reviewed)
+          : null,
+    };
+  }
+
+  private sampleIds(
+    prospective: boolean,
+    limit: number,
+    target: ShadowReviewTarget,
+  ): number[] {
+    this.assertTarget(target);
+    if (!Number.isSafeInteger(limit) || limit < 0 || limit > 300)
+      throw new Error('Sample limit must be between 0 and 300');
     return this.evidence
       .prepare(
-        `SELECT event_id,notice_num,detected_at,prospective,input_json,result_json
-      FROM decisions WHERE eligible=1 AND deliver=0 AND prospective=? ORDER BY sample_rank LIMIT ?`,
+        `SELECT event_id FROM decisions d
+      WHERE eligible=1 AND prospective=? AND ${target === 'event_suppression' ? 'deliver=0' : projectionPredicate}
+      ORDER BY sample_rank,event_id LIMIT ?`,
       )
-      .all(Number(prospective), Math.min(300, Math.max(0, limit)));
+      .all(Number(prospective), limit)
+      .map((row) => Number(row.event_id));
+  }
+
+  samples(
+    prospective: boolean,
+    limit = 300,
+    target: ShadowReviewTarget = 'event_suppression',
+  ): unknown[] {
+    return this.sampleIds(prospective, limit, target).map((id) => {
+      const row = this.evidence
+        .prepare(
+          `SELECT event_id,notice_num,event_hash,detected_at,
+        prospective,input_json,result_json FROM decisions WHERE event_id=?`,
+        )
+        .get(id)!;
+      const input = JSON.parse(
+        String(row.input_json),
+      ) as NotificationPolicyInput;
+      const result = JSON.parse(String(row.result_json)) as ReturnType<
+        typeof evaluateChangeNotification
+      >;
+      return {
+        ...row,
+        target,
+        visibleFields: result.visibleFields,
+        omittedFields: input.changedFields
+          .filter((field) => !result.visibleFields.includes(field))
+          .map((field) => ({
+            fieldPath: field,
+            ...input.details?.find((detail) => detail.fieldPath === field),
+            ...result.fieldDecisions.find(
+              (decision) => decision.fieldPath === field,
+            ),
+          })),
+      };
+    });
+  }
+
+  private assertTarget(target: string): asserts target is ShadowReviewTarget {
+    if (!['event_suppression', 'digest_projection'].includes(target))
+      throw new Error('Invalid review target');
   }
 
   review(
@@ -486,8 +634,11 @@ export class NotificationPolicyShadow {
     reviewer: string,
     verdict: string,
     rationale: string,
+    target: ShadowReviewTarget = 'event_suppression',
   ): void {
+    this.assertTarget(target);
     if (
+      !Number.isSafeInteger(eventId) ||
       !reviewer.trim() ||
       !rationale.trim() ||
       !['acceptable', 'false_negative', 'uncertain'].includes(verdict)
@@ -496,14 +647,26 @@ export class NotificationPolicyShadow {
     if (
       !this.evidence
         .prepare(
-          'SELECT 1 FROM decisions WHERE event_id=? AND eligible=1 AND deliver=0',
+          `SELECT 1 FROM decisions d WHERE event_id=? AND eligible=1 AND
+          ${target === 'event_suppression' ? 'deliver=0' : projectionPredicate}`,
         )
         .get(eventId)
     )
-      throw new Error('Review must identify an eligible suppressed event');
+      throw new Error(
+        'Review must identify an eligible suppressed event or matching digest projection',
+      );
     this.evidence
-      .prepare('INSERT OR REPLACE INTO reviews VALUES (?,?,?,?,?)')
-      .run(eventId, reviewer, verdict, rationale, this.now().toISOString());
+      .prepare(
+        'INSERT OR REPLACE INTO reviews(event_id,reviewer,verdict,rationale,reviewed_at,target) VALUES (?,?,?,?,?,?)',
+      )
+      .run(
+        eventId,
+        reviewer,
+        verdict,
+        rationale,
+        this.now().toISOString(),
+        target,
+      );
   }
 
   close(): void {

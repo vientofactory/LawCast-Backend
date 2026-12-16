@@ -336,6 +336,57 @@ describe('change notification delivery path with local mock receivers', () => {
     expect(JSON.stringify(discord)).toContain('3100002');
   });
 
+  it('omits only noise fields from mixed-event digests while retaining both events and every stored detail', async () => {
+    const admission = jest.spyOn(batch, 'processChangeNotificationBatch');
+    tracking.beginChangeNotificationCollection();
+    const first = await emit(
+      namedFixture('mixed noise and actual text correction'),
+      3100101,
+    );
+    const second = await emit(
+      namedFixture('mixed header noise and actual period shortening'),
+      3100102,
+    );
+    await tracking.endChangeNotificationCollection();
+    await batch.flushPendingNotifications();
+    expect(
+      admission.mock.calls
+        .flatMap(([payloads]) => payloads)
+        .map((payload) => ({
+          noticeNum: payload.noticeNum,
+          changedFields: payload.changedFields,
+        })),
+    ).toEqual([
+      { noticeNum: 3100101, changedFields: ['proposalReason'] },
+      { noticeNum: 3100102, changedFields: ['noticePeriod'] },
+    ]);
+    expect(push).toHaveLength(1);
+    expect(discord).toHaveLength(1);
+    expect(push[0].data).toMatchObject({
+      type: 'notice_changed_digest',
+      eventCount: 2,
+      noticeNums: [3100101, 3100102],
+    });
+    const items = discord[0].embeds[0].fields
+      .map((field) => field.value)
+      .join('\n');
+    expect(items).toContain('[3100101]** 전송 검증 법률안 (제안이유)');
+    expect(items).toContain('[3100102]** 전송 검증 법률안 (입법예고 기간)');
+    expect(items).not.toContain('소관위원회');
+    for (const record of [first!, second!]) {
+      const saved = await db
+        .getRepository(NoticeChangeEvent)
+        .findOneByOrFail({ id: record.event.id });
+      expect(saved.eventHash).toBe(record.built.eventHash);
+      expect(
+        await db
+          .getRepository(NoticeChangeDetail)
+          .countBy({ eventId: saved.id }),
+      ).toBe(2);
+    }
+    admission.mockRestore();
+  });
+
   it('uses the same category override for reopening digests and single sends', async () => {
     const fixture = CHANGE_DELIVERY_FIXTURES.find(
       (f) => f.name === 'consultation reopening',

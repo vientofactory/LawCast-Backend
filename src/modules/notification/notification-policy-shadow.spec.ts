@@ -1,4 +1,12 @@
-import { mkdtempSync, rmSync, readFileSync, linkSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  linkSync,
+  writeFileSync,
+  cpSync,
+} from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -47,6 +55,19 @@ describe('read-only notification policy shadow observation', () => {
         'INSERT INTO notice_change_details(event_id,field_path,before_value,after_value) VALUES (?,?,?,?)',
       )
       .run(id, field, before, after);
+  }
+
+  function addSubject(id: number, before: string, after: string): void {
+    writer
+      .prepare(
+        'UPDATE notice_change_events SET changed_field_count=changed_field_count+1 WHERE id=?',
+      )
+      .run(id);
+    writer
+      .prepare(
+        'INSERT INTO notice_change_details(event_id,field_path,before_value,after_value) VALUES (?,?,?,?)',
+      )
+      .run(id, 'subject', before, after);
   }
 
   beforeEach(() => {
@@ -281,9 +302,15 @@ describe('read-only notification policy shadow observation', () => {
     });
     observer.poll();
     let before = '지원 기준 10원';
+    let subject = 'Alpha';
     for (let id = 2; id <= 1001; id++) {
       const after = id % 2 === 0 ? '제안이유 지원 기준 10원' : '지원 기준 10원';
       append(id, 'proposalReason', before, after);
+      if (id % 2 === 0) {
+        const nextSubject = subject === 'Alpha' ? 'Beta' : 'Alpha';
+        addSubject(id, subject, nextSubject);
+        subject = nextSubject;
+      }
       before = after;
     }
     while (observer.poll().processed === 100) {
@@ -300,6 +327,27 @@ describe('read-only notification policy shadow observation', () => {
       );
     now = new Date('2026-12-22T00:00:00Z');
     observer.poll();
+    expect(observer.report().holdReasons).toContain(
+      'prospective_random_projection_review_incomplete',
+    );
+    expect(observer.report().digestProjection).toMatchObject({
+      sampleSize: 300,
+      reviewed: 0,
+      zeroMissUpper95: null,
+    });
+    const projections = observer.samples(
+      true,
+      300,
+      'digest_projection',
+    ) as Array<{ event_id: number }>;
+    for (const sample of projections)
+      observer.review(
+        sample.event_id,
+        'reviewer',
+        'acceptable',
+        'Checked every omitted field against the original values',
+        'digest_projection',
+      );
     expect(observer.report()).toMatchObject({
       mergeDecision: 'READY_FOR_INDEPENDENT_REVIEW',
       randomProspectiveReviewed: 300,
@@ -337,6 +385,313 @@ describe('read-only notification policy shadow observation', () => {
     expect(() => observer!.poll()).toThrow('Committed source cursor changed');
     expect(observer.cursor).toBe(2);
   });
+  it('counts mixed digest projections and exports every omitted field with original values', () => {
+    append(2, 'proposalReason', '지원 기준 10원', '제안이유 지원 기준 10원');
+    addSubject(2, 'Alpha', 'Beta');
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'candidate',
+    });
+    observer.poll();
+    append(3, 'proposalReason', '제안이유 지원 기준 10원', '지원 기준 10원');
+    addSubject(3, 'Beta', 'Gamma');
+    observer.poll();
+    append(4, 'subject', 'Gamma', 'Delta');
+    append(5, 'proposalReason', '지원 기준 10원', '제안이유 지원 기준 10원', {
+      source: 'bootstrap:repair',
+    });
+    addSubject(5, 'Delta', 'Epsilon');
+    observer.poll();
+    expect(observer.samples(true)).toHaveLength(0);
+    expect(observer.samples(false, 300, 'digest_projection')).toHaveLength(1);
+    expect(observer.samples(true, 300, 'digest_projection')).toEqual([
+      expect.objectContaining({
+        event_id: 3,
+        target: 'digest_projection',
+        visibleFields: ['subject'],
+        omittedFields: [
+          {
+            fieldPath: 'proposalReason',
+            beforeValue: '제안이유 지원 기준 10원',
+            afterValue: '지원 기준 10원',
+            kind: 'presentation_only',
+            reason: 'same_proposal_body',
+          },
+        ],
+      }),
+    ]);
+    expect(observer.report().digestProjection).toMatchObject({
+      groups: [
+        {
+          prospective: 0,
+          events: 1,
+          inputFields: 2,
+          visibleFields: 1,
+          omittedFields: 1,
+        },
+        {
+          prospective: 1,
+          events: 1,
+          inputFields: 2,
+          visibleFields: 1,
+          omittedFields: 1,
+        },
+      ],
+      sampleSize: 1,
+      reviewed: 0,
+      zeroMissUpper95: null,
+    });
+    expect(observer.report().omittedFieldCounts).toContainEqual(
+      expect.objectContaining({
+        prospective: 1,
+        deliver: 1,
+        field_path: 'proposalReason',
+        count: 1,
+      }),
+    );
+    expect(() =>
+      observer!.review(
+        3,
+        'reviewer',
+        'acceptable',
+        'All omitted fields checked',
+      ),
+    ).toThrow('matching digest projection');
+    expect(() =>
+      observer!.review(
+        4,
+        'reviewer',
+        'acceptable',
+        'No omissions',
+        'digest_projection',
+      ),
+    ).toThrow('matching digest projection');
+    observer.review(
+      2,
+      'reviewer',
+      'acceptable',
+      'Historical review',
+      'digest_projection',
+    );
+    expect(observer.report().digestProjection).toMatchObject({ reviewed: 0 });
+    observer.review(
+      3,
+      'reviewer',
+      'uncertain',
+      'Needs domain review',
+      'digest_projection',
+    );
+    expect(observer.report().holdReasons).toContain('uncertain_review');
+    observer.review(
+      3,
+      'reviewer',
+      'false_negative',
+      'Important omitted text',
+      'digest_projection',
+    );
+    expect(observer.report()).toMatchObject({
+      confirmedFalseNegatives: 1,
+      digestProjection: { falseNegatives: 1, zeroMissUpper95: null },
+      mergeDecision: 'HOLD',
+    });
+  });
+
+  it('detects numeric loss inside a delivered mixed event independently of whole-event suppression', () => {
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'fault-control',
+      evaluate: (input) => {
+        const result = evaluateChangeNotification(input);
+        return {
+          ...result,
+          visibleFields: result.visibleFields.filter(
+            (field) => field !== 'proposalReason',
+          ),
+        };
+      },
+    });
+    observer.poll();
+    append(2, 'proposalReason', '지원 기준 10원', '지원 기준 20원');
+    addSubject(2, 'Alpha', 'Beta');
+    observer.poll();
+    expect(observer.report()).toMatchObject({
+      violations: 1,
+      mergeDecision: 'HOLD',
+      digestProjection: { sampleSize: 1 },
+    });
+    const row = observer.evidence
+      .prepare('SELECT deliver,violations_json FROM decisions WHERE event_id=2')
+      .get()!;
+    expect(row.deliver).toBe(1);
+    expect(JSON.parse(String(row.violations_json))).toEqual(
+      expect.arrayContaining([
+        'important_field_dropped',
+        'numeric_change_dropped',
+      ]),
+    );
+  });
+
+  it('upgrades a copied ledger only after exact decision replay and retains cohort, cursor and old reviews', () => {
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'old',
+    });
+    observer.poll();
+    append(2, 'proposalReason', '지원 기준 10원', '제안이유 지원 기준 10원');
+    observer.poll();
+    observer.review(2, 'reviewer', 'acceptable', 'Original review');
+    const original = observer.report();
+    observer.evidence.exec('ALTER TABLE reviews DROP COLUMN target');
+    observer.close();
+    observer = undefined;
+    const copy = join(directory, 'copy.sqlite');
+    cpSync(outputPath, copy);
+    observer = new NotificationPolicyShadow(sourcePath, copy, {
+      fingerprint: 'new',
+      upgradeFromFingerprint: 'old',
+    });
+    expect(observer.report()).toMatchObject({
+      cursor: 2,
+      startedAt: original.startedAt,
+      initialHighWater: 1,
+      previousFingerprint: 'old',
+      fingerprint: 'new',
+      randomProspectiveReviewed: 1,
+    });
+    expect(observer.poll().processed).toBe(0);
+    const old = new DatabaseSync(outputPath, { readOnly: true });
+    expect(
+      old.prepare("SELECT value FROM metadata WHERE key='fingerprint'").get()!
+        .value,
+    ).toBe('old');
+    old.close();
+  });
+
+  it('rejects changed candidate replay and rolls back the upgrade metadata', () => {
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'old',
+    });
+    observer.poll();
+    observer.close();
+    observer = undefined;
+    expect(
+      () =>
+        new NotificationPolicyShadow(sourcePath, outputPath, {
+          fingerprint: 'new',
+          upgradeFromFingerprint: 'old',
+          evaluate: (input) => ({
+            ...evaluateChangeNotification(input),
+            deliver: false,
+          }),
+        }),
+    ).toThrow('changes recorded policy decisions');
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'old',
+    });
+    expect(observer.report()).toMatchObject({
+      fingerprint: 'old',
+      previousFingerprint: null,
+      cursor: 1,
+    });
+  });
+
+  it('keeps projection sampling deterministic through restarts and rejects invalid targets and limits', () => {
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'candidate',
+    });
+    observer.poll();
+    append(2, 'proposalReason', '지원 기준 10원', '제안이유 지원 기준 10원');
+    addSubject(2, 'Alpha', 'Beta');
+    observer.poll();
+    const samples = observer.samples(true, 300, 'digest_projection');
+    observer.review(
+      2,
+      'reviewer',
+      'acceptable',
+      'Both fields checked',
+      'digest_projection',
+    );
+    observer.close();
+    observer = undefined;
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'candidate',
+    });
+    expect(observer.samples(true, 300, 'digest_projection')).toEqual(samples);
+    expect(observer.report().digestProjection).toMatchObject({
+      reviewed: 1,
+      zeroMissUpper95: null,
+    });
+    expect(() => observer!.samples(true, -1)).toThrow('Sample limit');
+    expect(() =>
+      observer!.review(
+        2,
+        'reviewer',
+        'acceptable',
+        'Invalid',
+        'invalid' as never,
+      ),
+    ).toThrow('Invalid review target');
+  });
+
+  it('validates mixed-target CLI review batches atomically and publishes both projection queues', () => {
+    const cliDirectory = join(directory, 'cli');
+    const run = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          '-r',
+          'ts-node/register',
+          'scripts/notification-policy-shadow.ts',
+          sourcePath,
+          cliDirectory,
+          ...args,
+        ],
+        { encoding: 'utf8' },
+      );
+    expect(run('once').status).toBe(0);
+    append(2, 'proposalReason', '지원 기준 10원', '제안이유 지원 기준 10원');
+    addSubject(2, 'Alpha', 'Beta');
+    append(3, 'proposalReason', '제안이유 지원 기준 10원', '지원 기준 10원');
+    expect(run('once').status).toBe(0);
+    const queue = JSON.parse(
+      readFileSync(
+        join(cliDirectory, 'review-projection-prospective.json'),
+        'utf8',
+      ),
+    );
+    expect(queue).toHaveLength(1);
+    expect(queue[0].target).toBe('digest_projection');
+    expect(
+      JSON.parse(
+        readFileSync(
+          join(cliDirectory, 'review-projection-baseline.json'),
+          'utf8',
+        ),
+      ),
+    ).toEqual([]);
+    const file = join(directory, 'reviews.json');
+    const first = {
+      eventId: 2,
+      target: 'digest_projection',
+      reviewer: 'reviewer',
+      verdict: 'acceptable',
+      rationale: 'Checked all omissions',
+    };
+    writeFileSync(file, JSON.stringify([first, { ...first, eventId: 3 }]));
+    expect(run('review', file).status).toBe(1);
+    const evidence = new DatabaseSync(join(cliDirectory, 'evidence.sqlite'), {
+      readOnly: true,
+    });
+    expect(evidence.prepare('SELECT count(*) n FROM reviews').get()!.n).toBe(0);
+    writeFileSync(
+      file,
+      JSON.stringify([
+        first,
+        { ...first, eventId: 3, target: 'event_suppression' },
+      ]),
+    );
+    expect(run('review', file).status).toBe(0);
+    expect(evidence.prepare('SELECT count(*) n FROM reviews').get()!.n).toBe(2);
+    evidence.close();
+  }, 30000);
+
   it('keeps a bounded temporary filesystem alongside the read-only source and network isolation', () => {
     const installer = readFileSync(
       join(process.cwd(), 'scripts/install-notification-shadow.sh'),
@@ -348,5 +703,17 @@ describe('read-only notification policy shadow observation', () => {
     );
     expect(installer).toContain('src=lawcast_lawcast_db,dst=/source,readonly');
     expect(installer).toContain('Resume candidate fingerprint differs');
+    const upgrade = readFileSync(
+      join(process.cwd(), 'scripts/upgrade-notification-shadow.sh'),
+      'utf8',
+    );
+    expect(upgrade).toContain('source.backup(target)');
+    expect(upgrade).toContain("'Policy/helper changed: start a new cohort'");
+    expect(upgrade).toContain('trap rollback EXIT');
+    expect(upgrade).toContain('docker rename "$archive" "$name"');
+    expect(upgrade).toContain('test "$health" = healthy');
+    expect(upgrade).toContain(
+      '--mount type=volume,src=lawcast_lawcast_db,dst=/source,readonly',
+    );
   });
 });
