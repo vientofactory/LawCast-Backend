@@ -1,0 +1,788 @@
+{
+  "type": "div",
+  "props": {
+    "style": {
+      "position": "relative",
+      "display": "flex",
+      "flexDirection": "column",
+      "width": "100%",
+      "height": "100%",
+      "padding": "48px 64px",
+      "backgroundColor": "#f8fafc",
+      "backgroundImage": "linear-gradient(135deg, #ffffff 0%, #f1f5f9 55%, #e0e7ff 100%)",
+      "fontFamily": "Pretendard",
+      "fontWeight": 400,
+      "color": "#0f172a"
+    },
+    "children": [
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 48,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 96,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 144,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 192,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 240,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 288,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 336,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 384,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 432,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 480,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 528,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 576,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 624,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 672,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 720,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 768,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 816,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 864,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 912,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 960,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 1008,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 1056,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 1104,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "top": 0,
+            "bottom": 0,
+            "left": 1152,
+            "width": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 48,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 96,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 144,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 192,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 240,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 288,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 336,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 384,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 432,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 480,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 528,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 576,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "absolute",
+            "left": 0,
+            "right": 0,
+            "top": 624,
+            "height": 1,
+            "backgroundColor": "rgba(15, 23, 42, 0.05)"
+          }
+        },
+        "key": null
+      },
+      {
+        "type": "div",
+        "props": {
+          "style": {
+            "position": "relative",
+            "display": "flex",
+            "flexDirection": "column",
+            "flex": "1 1 auto"
+          },
+          "children": [
+            {
+              "type": "div",
+              "props": {
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "row",
+                  "alignItems": "center",
+                  "justifyContent": "space-between",
+                  "flexShrink": 0,
+                  "marginBottom": 28
+                },
+                "children": [
+                  {
+                    "type": "img",
+                    "props": {
+                      "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTkiIGhlaWdodD0iNjQiIHZpZXdCb3g9IjAgMCAyNTkgNjQiIHJvbGU9ImltZyIgYXJpYS1sYWJlbD0iTGF3Q2FzdCI+PHBhdGggZD0iTTQ4IDEzYTI1IDI1IDAgMSAwIDAgMzgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzFkNGVkOCIgc3Ryb2tlLXdpZHRoPSIxMCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PHBhdGggZD0iTTIzIDI0djE3aDEzIiBmaWxsPSJub25lIiBzdHJva2U9IiMxZDRlZDgiIHN0cm9rZS13aWR0aD0iNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PGNpcmNsZSBjeD0iNTEiIGN5PSIzMiIgcj0iNiIgZmlsbD0iIzFkNGVkOCIvPjxwYXRoIGQ9Ik04MC42MjEgNDdMMTAwLjQ3MyA0N0wxMDAuNDczIDQxLjY3Mkw4Ny4wNjYgNDEuNjcyTDg3LjA2NiAxNS44OTFMODAuNjIxIDE1Ljg5MVpNMTAzLjM5NSA0MC40NjlDMTAzLjM5NSA0NS4xMDkgMTA2LjcwMyA0Ny40MzAgMTExLjE3MiA0Ny40MzBDMTE0LjY1MiA0Ny40MzAgMTE2Ljg0NCA0NS45MjYgMTE4LjAwNCA0My43NzdMMTE4LjE3NiA0My43NzdMMTE4LjE3NiA0N0wxMjQuMTkxIDQ3TDEyNC4xOTEgMzEuMjczQzEyNC4xOTEgMjUuNjQ1IDExOS4zNzkgMjMuMzY3IDExNC4zMDkgMjMuMzY3QzEwOC4xMjEgMjMuMzY3IDEwNC41OTggMjYuNTQ3IDEwNC4yMTEgMzAuNTg2TDExMC4yNzAgMzAuNTg2QzExMC42MTMgMjguOTk2IDExMS45ODggMjguMDA4IDExNC4xMzcgMjguMDA4QzExNi41MDAgMjguMDA4IDExNy44MzIgMjkuMTY4IDExNy44NzUgMzEuMTAyTDExNy44NzUgMzIuOTkyQzExNi44ODcgMzMuMDM1IDExMy43NTAgMzMuMTg2IDExMi4wNzQgMzMuMjkzQzEwNy42MDUgMzMuNTUxIDEwMy4zOTUgMzUuMjcwIDEwMy4zOTUgNDAuNDY5Wk0xMDkuNDk2IDQwLjI5N0MxMDkuNDk2IDM4LjQ5MiAxMTAuOTE0IDM3LjQ2MSAxMTMuMTA1IDM3LjI0NkMxMTQuMjAxIDM3LjEzOSAxMTYuOTA4IDM2Ljk4OCAxMTcuODc1IDM2Ljk0NUwxMTcuODc1IDM4LjY2NEMxMTcuOTE4IDQxLjExMyAxMTUuODU1IDQzLjA0NyAxMTIuOTc3IDQzLjA0N0MxMTAuOTU3IDQzLjA0NyAxMDkuNDk2IDQyLjEwMiAxMDkuNDk2IDQwLjI5N1pNMTMzLjY0NSA0N0wxNDAuMzkxIDQ3TDE0NC40MzAgMzIuMTc2TDE0NC43MzAgMzIuMTc2TDE0OC43NzAgNDdMMTU1LjQ3MyA0N0wxNjEuODc1IDIzLjY2OEwxNTUuNDMwIDIzLjY2OEwxNTEuODIwIDM5LjM1MkwxNTEuNjA1IDM5LjM1MkwxNDcuNzM4IDIzLjY2OEwxNDEuNDIyIDIzLjY2OEwxMzcuNTk4IDM5LjQzOEwxMzcuMzgzIDM5LjQzOEwxMzMuNzMwIDIzLjY2OEwxMjcuMjg1IDIzLjY2OFpNMTg2LjAyMyAyNi43MTlMMTkyLjU1NSAyNi43MTlDMTkxLjY5NSAxOS41ODYgMTg2LjI4MSAxNS40NjEgMTc5LjEwNSAxNS40NjFDMTcwLjg5OCAxNS40NjEgMTY0LjYyNSAyMS4zMDUgMTY0LjYyNSAzMS40NDVDMTY0LjYyNSA0MS41ODYgMTcwLjc3MCA0Ny40MzAgMTc5LjEwNSA0Ny40MzBDMTg3LjAxMiA0Ny40MzAgMTkxLjgyNCA0Mi4xODggMTkyLjU1NSAzNi40MzBMMTg2LjAyMyAzNi4zODdDMTg1LjM3OSAzOS43MzggMTgyLjc1OCA0MS43MTUgMTc5LjE5MSA0MS43MTVDMTc0LjQyMiA0MS43MTUgMTcxLjE5OSAzOC4xNDggMTcxLjE5OSAzMS40NDVDMTcxLjE5OSAyNC45MTQgMTc0LjM3OSAyMS4xNzYgMTc5LjIzNCAyMS4xNzZDMTgyLjg0NCAyMS4xNzYgMTg1LjUwOCAyMy4yODEgMTg2LjAyMyAyNi43MTlaTTE5NS44MjAgNDAuNDY5QzE5NS44MjAgNDUuMTA5IDE5OS4xMjkgNDcuNDMwIDIwMy41OTggNDcuNDMwQzIwNy4wNzggNDcuNDMwIDIwOS4yNzAgNDUuOTI2IDIxMC40MzAgNDMuNzc3TDIxMC42MDIgNDMuNzc3TDIxMC42MDIgNDdMMjE2LjYxNyA0N0wyMTYuNjE3IDMxLjI3M0MyMTYuNjE3IDI1LjY0NSAyMTEuODA1IDIzLjM2NyAyMDYuNzM0IDIzLjM2N0MyMDAuNTQ3IDIzLjM2NyAxOTcuMDIzIDI2LjU0NyAxOTYuNjM3IDMwLjU4NkwyMDIuNjk1IDMwLjU4NkMyMDMuMDM5IDI4Ljk5NiAyMDQuNDE0IDI4LjAwOCAyMDYuNTYzIDI4LjAwOEMyMDguOTI2IDI4LjAwOCAyMTAuMjU4IDI5LjE2OCAyMTAuMzAxIDMxLjEwMkwyMTAuMzAxIDMyLjk5MkMyMDkuMzEzIDMzLjAzNSAyMDYuMTc2IDMzLjE4NiAyMDQuNTAwIDMzLjI5M0MyMDAuMDMxIDMzLjU1MSAxOTUuODIwIDM1LjI3MCAxOTUuODIwIDQwLjQ2OVpNMjAxLjkyMiA0MC4yOTdDMjAxLjkyMiAzOC40OTIgMjAzLjM0MCAzNy40NjEgMjA1LjUzMSAzNy4yNDZDMjA2LjYyNyAzNy4xMzkgMjA5LjMzNCAzNi45ODggMjEwLjMwMSAzNi45NDVMMjEwLjMwMSAzOC42NjRDMjEwLjM0NCA0MS4xMTMgMjA4LjI4MSA0My4wNDcgMjA1LjQwMiA0My4wNDdDMjAzLjM4MyA0My4wNDcgMjAxLjkyMiA0Mi4xMDIgMjAxLjkyMiA0MC4yOTdaTTIzNC43OTMgMzAuNTg2TDI0MC43NjYgMzAuNTg2QzI0MC40MjIgMjYuMTYwIDIzNi43NzAgMjMuMzY3IDIzMC44ODMgMjMuMzY3QzIyNC44NjcgMjMuMzY3IDIyMSAyNi4xNjAgMjIxLjA0MyAzMC42MjlDMjIxIDM0LjA2NiAyMjMuMzIwIDM2LjM4NyAyMjcuNzQ2IDM3LjI0NkwyMzEuNjEzIDM4LjAyMEMyMzMuODA1IDM4LjQ5MiAyMzQuNzkzIDM5LjIyMyAyMzQuNzkzIDQwLjQyNkMyMzQuNzkzIDQxLjkzMCAyMzMuMjQ2IDQyLjg3NSAyMzAuOTI2IDQyLjg3NUMyMjguNjA1IDQyLjg3NSAyMjcuMTAyIDQxLjkzMCAyMjYuODAxIDQwLjA4MkwyMjAuMzk4IDQwLjA4MkMyMjAuOTE0IDQ0LjYzNyAyMjQuNjA5IDQ3LjQ3MyAyMzAuOTI2IDQ3LjQ3M0MyMzcuMTEzIDQ3LjQ3MyAyNDEuMjM4IDQ0LjM3OSAyNDEuMjgxIDM5Ljc4MUMyNDEuMjM4IDM2LjQzMCAyMzkuMDQ3IDM0LjQxMCAyMzQuNTM1IDMzLjQ2NUwyMzAuMzY3IDMyLjYwNUMyMjguMTc2IDMyLjEzMyAyMjcuMzE2IDMxLjMxNiAyMjcuMzU5IDMwLjI4NUMyMjcuMzE2IDI4Ljg2NyAyMjguOTA2IDI3Ljg3OSAyMzAuOTY5IDI3Ljg3OUMyMzMuMDc0IDI3Ljg3OSAyMzQuNTM1IDI4Ljk1MyAyMzQuNzkzIDMwLjU4NlpNMjU3LjQ4MCAyMy42NjhMMjUzLjA5OCAyMy42NjhMMjUzLjA5OCAxOC4wODJMMjQ2LjczOCAxOC4wODJMMjQ2LjczOCAyMy42NjhMMjQzLjUxNiAyMy42NjhMMjQzLjUxNiAyOC40MzhMMjQ2LjczOCAyOC40MzhMMjQ2LjczOCA0MC43MjdDMjQ2LjY5NSA0NS4yMzggMjQ5LjgzMiA0Ny4zMDEgMjU0LjQzMCA0Ny4zMDFDMjU2LjAyMCA0Ny4zMDEgMjU3LjEzNyA0Ny4yMTUgMjU3LjgyNCA0Ny4wODZMMjU3LjgyNCA0Mi4wNTlDMjU3LjA1MSA0Mi4xNDUgMjU1LjkzNCA0Mi4xODggMjU1LjI4OSA0Mi4xODhDMjU0IDQyLjE0NSAyNTMuMDk4IDQxLjY3MiAyNTMuMDk4IDM5LjgyNEwyNTMuMDk4IDI4LjQzOEwyNTcuNDgwIDI4LjQzOFoiIGZpbGw9IiMwZjE3MmEiLz48L3N2Zz4K",
+                      "width": 259,
+                      "height": 64
+                    },
+                    "key": null
+                  },
+                  {
+                    "type": "div",
+                    "props": {
+                      "style": {
+                        "fontSize": 22,
+                        "color": "#64748b"
+                      },
+                      "children": "국회 입법예고 스냅샷 아카이브"
+                    },
+                    "key": null
+                  }
+                ]
+              },
+              "key": null
+            },
+            {
+              "type": "div",
+              "props": {
+                "style": {
+                  "display": "block",
+                  "fontSize": 44,
+                  "lineHeight": "58px",
+                  "letterSpacing": "-0.5px",
+                  "color": "#0f172a",
+                  "flexShrink": 0,
+                  "lineClamp": 3
+                },
+                "children": "개인정보 보호법 일부개정법률안"
+              },
+              "key": null
+            },
+            {
+              "type": "div",
+              "props": {
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "column",
+                  "flexShrink": 0,
+                  "marginTop": 16
+                },
+                "children": {
+                  "type": "div",
+                  "props": {
+                    "style": {
+                      "display": "block",
+                      "fontSize": 24,
+                      "lineHeight": "34px",
+                      "color": "#1e293b",
+                      "lineClamp": 2
+                    },
+                    "children": "국민의 개인정보 보호와 투명한 정보 처리 및 정보주체 권리 보장을 위한 제도적 기반을 강화합니다. 관계 기관의 협력 체계와 안전한 데이터 활용 기준을 마련하고 실효성 있는 보호 절차를 확립합니다."
+                  },
+                  "key": null
+                }
+              },
+              "key": null
+            },
+            {
+              "type": "div",
+              "props": {
+                "style": {
+                  "display": "flex",
+                  "flexDirection": "column",
+                  "flexShrink": 0,
+                  "marginTop": "auto"
+                },
+                "children": [
+                  {
+                    "type": "div",
+                    "props": {
+                      "style": {
+                        "height": 1,
+                        "backgroundColor": "rgba(15, 23, 42, 0.12)",
+                        "marginTop": 16
+                      }
+                    },
+                    "key": null
+                  },
+                  {
+                    "type": "div",
+                    "props": {
+                      "style": {
+                        "display": "flex",
+                        "flexDirection": "row",
+                        "alignItems": "flex-start",
+                        "marginTop": 12,
+                        "flexShrink": 0
+                      },
+                      "children": [
+                        {
+                          "type": "div",
+                          "props": {
+                            "style": {
+                              "width": 170,
+                              "flexShrink": 0,
+                              "fontSize": 23,
+                              "lineHeight": "34px",
+                              "color": "#64748b"
+                            },
+                            "children": "소관위원회"
+                          },
+                          "key": null
+                        },
+                        {
+                          "type": "div",
+                          "props": {
+                            "style": {
+                              "display": "block",
+                              "flex": "1 1 auto",
+                              "fontSize": 24,
+                              "lineHeight": "32px",
+                              "color": "#1e293b",
+                              "lineClamp": 1
+                            },
+                            "children": "정무위원회"
+                          },
+                          "key": null
+                        }
+                      ]
+                    },
+                    "key": null
+                  },
+                  {
+                    "type": "div",
+                    "props": {
+                      "style": {
+                        "display": "flex",
+                        "flexDirection": "row",
+                        "alignItems": "flex-start",
+                        "marginTop": 12,
+                        "flexShrink": 0
+                      },
+                      "children": [
+                        {
+                          "type": "div",
+                          "props": {
+                            "style": {
+                              "width": 170,
+                              "flexShrink": 0,
+                              "fontSize": 23,
+                              "lineHeight": "34px",
+                              "color": "#64748b"
+                            },
+                            "children": "입법예고 기간"
+                          },
+                          "key": null
+                        },
+                        {
+                          "type": "div",
+                          "props": {
+                            "style": {
+                              "display": "block",
+                              "flex": "1 1 auto",
+                              "fontSize": 24,
+                              "lineHeight": "32px",
+                              "color": "#1e293b",
+                              "lineClamp": 1
+                            },
+                            "children": "2026-12-01 ~ 2026-12-15"
+                          },
+                          "key": null
+                        }
+                      ]
+                    },
+                    "key": null
+                  },
+                  {
+                    "type": "div",
+                    "props": {
+                      "style": {
+                        "display": "flex",
+                        "flexDirection": "row",
+                        "alignItems": "flex-start",
+                        "marginTop": 12,
+                        "flexShrink": 0
+                      },
+                      "children": [
+                        {
+                          "type": "div",
+                          "props": {
+                            "style": {
+                              "width": 170,
+                              "flexShrink": 0,
+                              "fontSize": 23,
+                              "lineHeight": "34px",
+                              "color": "#64748b"
+                            },
+                            "children": "제안자"
+                          },
+                          "key": null
+                        },
+                        {
+                          "type": "div",
+                          "props": {
+                            "style": {
+                              "display": "block",
+                              "flex": "1 1 auto",
+                              "fontSize": 24,
+                              "lineHeight": "32px",
+                              "color": "#1e293b",
+                              "lineClamp": 1
+                            },
+                            "children": "홍길동의원 등 10인"
+                          },
+                          "key": null
+                        }
+                      ]
+                    },
+                    "key": null
+                  }
+                ]
+              },
+              "key": null
+            }
+          ]
+        },
+        "key": null
+      }
+    ]
+  },
+  "key": null
+}
