@@ -1,6 +1,6 @@
 {
   "name": "lawcast-backend",
-  "version": "4.0.4",
+  "version": "4.1.0",
   "description": "",
   "author": "vientorepublic",
   "private": true,
@@ -40,6 +40,8 @@
   },
   "homepage": "https://github.com/vientofactory/Lawcast-Backend#readme",
   "dependencies": {
+    "@cf-wasm/resvg": "0.4.0",
+    "@cf-wasm/satori": "0.4.2",
     "@file-kiwi/node": "^1.0.9",
     "@grpc/grpc-js": "1.14.7",
     "@grpc/proto-loader": "0.8.1",
@@ -83,6 +85,7 @@
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.6",
+    "@types/react": "19.3.3",
     "@types/supertest": "^7.2.1",
     "@typescript-eslint/eslint-plugin": "^8.72.1",
     "@typescript-eslint/parser": "^8.72.1",
@@ -110,7 +113,11 @@
     "multer": "2.5.0",
     "@puppeteer/browsers": "^3.2.2",
     "minimatch": "^11.0.10",
-    "deepmerge": "$deepmerge"
+    "deepmerge": "$deepmerge",
+    "satori": "0.33.5",
+    "harfbuzzjs": "0.10.0",
+    "@resvg/resvg-wasm": "2.6.2",
+    "fflate@<0.7.5": "^0.7.5"
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,
