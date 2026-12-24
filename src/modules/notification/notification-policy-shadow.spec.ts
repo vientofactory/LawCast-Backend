@@ -90,6 +90,46 @@ describe('read-only notification policy shadow observation', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  it('measures duplicate committee projection without suppressing the institution change', () => {
+    observer = new NotificationPolicyShadow(sourcePath, outputPath, {
+      fingerprint: 'candidate',
+    });
+    observer.poll();
+    append(2, 'committee', null, '국방위원회');
+    writer
+      .prepare(
+        'UPDATE notice_change_events SET changed_field_count=2 WHERE id=2',
+      )
+      .run();
+    writer
+      .prepare(
+        'INSERT INTO notice_change_details(event_id,field_path,before_value,after_value) VALUES (2,?,?,?)',
+      )
+      .run('contentCommittee', null, '국방위원회');
+    const original = readFileSync(sourcePath);
+    observer.poll();
+    expect(readFileSync(sourcePath)).toEqual(original);
+    expect(observer.report().violations).toBe(0);
+    expect(observer.report().digestProjection).toMatchObject({
+      groups: expect.arrayContaining([
+        {
+          prospective: 1,
+          events: 1,
+          inputFields: 2,
+          visibleFields: 1,
+          omittedFields: 1,
+        },
+      ]),
+    });
+    const row = observer.evidence
+      .prepare('SELECT result_json FROM decisions WHERE event_id=2')
+      .get()!;
+    expect(JSON.parse(String(row.result_json))).toMatchObject({
+      deliver: true,
+      visibleFields: ['committee'],
+    });
+  });
+
   it('leaves the source byte-identical and separates historical from prospective observations', () => {
     append(2, 'proposalReason', '지원 기준 10원', '제안이유 지원 기준 10원');
     const baseline = readFileSync(sourcePath);

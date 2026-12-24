@@ -170,3 +170,15 @@ observer만 중지하려면 `docker stop lawcast-notification-shadow`를 실행�
 cursor에서 재개합니다. 운영 앱이나 DB에는 적용한 정책·스키마 변경이 없으므로
 앱 롤백이나 역마이그레이션은 필요하지 않습니다. source 복원·교체를 감지하면
 cursor를 임의로 건너뛰지 말고 원인과 새 관측 cohort를 먼저 결정합니다.
+
+## 정책이 달라지는 후보의 교체
+
+정책/helper가 바뀌는 경우 `upgrade`로 기존 cohort를 재사용하지 않습니다.
+[후보 v6 실측 분석](notification-compression-observation.md)처럼 새 timestamp
+디렉터리와 새 evidence로 시작합니다. 이전 관측기를 중지·고유 이름으로 보존한 뒤
+기존 installer를 새 디렉터리에 실행하며, 새 컨테이너가 healthy가 되기 전 실패하면
+이전 컨테이너 이름을 복원해 재시작합니다. 기존 증거를 덮어쓰거나 삭제하지 않습니다.
+
+새 run의 시작 시각·initialHighWater·fingerprint가 독립적인지 확인하고 기존 run의
+prospective 수를 새 run의 관측 수로 합산하지 않습니다. 교체 전후 운영 앱 컨테이너의
+ID·image·시작 시각·restart count를 대조하며 변경 알림 실측기 외에는 재시작하지 않습니다.

@@ -45,7 +45,7 @@ export interface NotificationFieldDecision {
   reason: string;
 }
 export interface NotificationPolicyResult {
-  policyVersion: 5;
+  policyVersion: 6;
   deliver: boolean;
   visibleFields: string[];
   fieldDecisions: NotificationFieldDecision[];
@@ -66,7 +66,7 @@ const heading =
   '(?:제\\s*안\\s*이\\s*유\\s*및\\s*주\\s*요\\s*내\\s*용|제\\s*안\\s*이\\s*유(?!\\s*및)|주\\s*요\\s*내\\s*용)';
 const headingLine = new RegExp(`^\\s*${heading}\\s*[:：]?\\s*$`, 'u');
 const headingPrefix = new RegExp(
-  `^\\s*${heading}(?:\\s*[:：]\\s*|\\s+|$)`,
+  `^\\s*${heading}(?:\\s*[:：]\\s*|\\s+|(?=[「｢⌜])|$)`,
   'u',
 );
 
@@ -166,6 +166,30 @@ function sameObservedPunctuationLoss(a: string, b: string): boolean {
     matchesPunctuationLoss(a, b, separators, hangul) ||
     matchesPunctuationLoss(b, a, separators, hangul)
   );
+}
+function sameSeparatorStyle(a: string, b: string): boolean {
+  const normalize = (value: string) =>
+    value.replace(/(?<=[가-힣])・(?=[가-힣])/gu, '·');
+  return normalize(a) === normalize(b);
+}
+function comparableCommitteeValue(value: unknown): string | null {
+  if (value === null) return '';
+  return text(value);
+}
+function duplicatesCommitteeChange(
+  before: unknown,
+  after: unknown,
+  input: NotificationPolicyInput,
+): boolean {
+  const primary = input.details?.find(
+    (detail) => detail.fieldPath === 'committee',
+  );
+  if (!primary) return false;
+  const a = comparableCommitteeValue(before);
+  const b = comparableCommitteeValue(primary.beforeValue);
+  const x = text(after);
+  const y = text(primary.afterValue);
+  return a !== null && b !== null && a === b && Boolean(x) && x === y;
 }
 function booleanValue(value: unknown): boolean | undefined {
   if (value === true || value === 'true') return true;
@@ -304,6 +328,13 @@ function decideProposalReason(
     sameObservedPunctuationLoss(compact(a), compact(b))
   )
     return result('presentation_only', 'observed_punctuation_loss');
+  if (
+    sameSeparatorStyle(x, y) ||
+    sameSeparatorStyle(proposalLayout(a), proposalLayout(b)) ||
+    sameSeparatorStyle(compact(a), compact(b))
+  ) {
+    return result('presentation_only', 'same_separator_style');
+  }
   return result('substantive', 'proposal_text_changed');
 }
 function decideSessionDifference(
@@ -412,6 +443,12 @@ function decide(
   if (!knownFields.has(field)) return result('unknown', 'unrecognized_field');
   if (field === 'isDone') return decideBoolean(before, after, result);
   if (field === 'num') return decideNoticeNumber(before, after, result);
+  if (
+    field === 'contentCommittee' &&
+    duplicatesCommitteeChange(before, after, input)
+  ) {
+    return result('presentation_only', 'duplicate_committee_change');
+  }
   const a = text(before);
   const b = text(after);
   if (!a || !b) return result('unknown', 'missing_or_invalid_value');
@@ -623,7 +660,7 @@ export function evaluateChangeNotification(
     new Set(ds.map((d) => d.fieldPath)).size === ds.length;
   if (!valid || snapshotConflict(input)) {
     return {
-      policyVersion: 5,
+      policyVersion: 6,
       deliver: true,
       visibleFields: Array.isArray(names)
         ? [...new Set(names.filter((name) => typeof name === 'string'))]
@@ -640,7 +677,7 @@ export function evaluateChangeNotification(
   const events = semanticEvents(input, fieldDecisions);
   const deliver = visibleFields.length > 0 || events.length > 0;
   return {
-    policyVersion: 5,
+    policyVersion: 6,
     deliver,
     visibleFields,
     fieldDecisions,

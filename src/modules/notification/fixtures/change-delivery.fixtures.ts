@@ -50,6 +50,58 @@ function pair(
 
 // Minimized history-derived records and explicit independent expected outcomes.
 export const CHANGE_DELIVERY_FIXTURES: readonly ChangeDeliveryFixture[] = [
+  pair(
+    'measured Japanese middle dot style (event 63075)',
+    'proposalReason',
+    '신체적・정신적 고통',
+    '신체적·정신적 고통',
+    'none',
+  ),
+  pair(
+    'glued heading before law quote (event 62702)',
+    'proposalReason',
+    '「법률」 본문',
+    '제안이유 및 주요내용「법률」 본문',
+    'none',
+  ),
+  pair(
+    'separator style with substantive monetary change',
+    'proposalReason',
+    '10원 신체적・정신적',
+    '20원 신체적·정신적',
+    'regular',
+  ),
+  {
+    name: 'identical committee transitions preserve primary field',
+    before: {
+      ...DELIVERY_BASE_SNAPSHOT,
+      committee: '',
+      contentCommittee: null,
+    },
+    after: {
+      ...DELIVERY_BASE_SNAPSHOT,
+      committee: '국방위원회',
+      contentCommittee: '국방위원회',
+    },
+    expected: 'regular',
+    visibleFields: ['committee'],
+  },
+  {
+    name: 'distinct committee transitions preserve both fields',
+    before: {
+      ...DELIVERY_BASE_SNAPSHOT,
+      committee: '',
+      contentCommittee: null,
+    },
+    after: {
+      ...DELIVERY_BASE_SNAPSHOT,
+      committee: '국방위원회',
+      contentCommittee: '법제사법위원회',
+    },
+    expected: 'regular',
+    visibleFields: ['committee', 'contentCommittee'],
+  },
+
   ...['ㆍ', '‧', '․', '⋅', '･', '·'].map((separator) =>
     pair(
       `observed separator loss ${separator}`,

@@ -27,6 +27,69 @@ function decision(field: string, before: unknown, after: unknown) {
 }
 
 describe('independent change notification policy', () => {
+  it.each([
+    ['본문', '제안이유 및 주요내용「법률」 본문', true],
+    ['「법률」 본문', '제안이유 및 주요내용「법률」 본문', false],
+    ['｢상법｣ 본문', '제안이유｢상법｣ 본문', false],
+    ['주요내용을 검토함', '검토함', true],
+    ['신체적・정신적 고통', '신체적·정신적 고통', false],
+    ['경비원・청소원・미화원', '경비원·청소원·미화원', false],
+    ['a・b', 'a·b', true],
+    ['1・2', '1·2', true],
+    ['신체적・정신적 고통', '신체적·경제적 고통', true],
+    ['10원 신체적・정신적', '20원 신체적·정신적', true],
+  ])(
+    'handles measured heading and separator style boundaries: %s',
+    (before, after, deliver) => {
+      expect(decision('proposalReason', before, after).deliver).toBe(deliver);
+      expect(decision('proposalReason', after, before).deliver).toBe(deliver);
+    },
+  );
+  it.each([
+    [null, '', '보건복지위원회', '보건복지위원회', true],
+    ['국토교통부', '국토교통부', '국토교통위원회', '국토교통위원회', true],
+    ['', '', '보건복지위원회', '법제사법위원회', false],
+    ['', '국토교통부', '국토교통위원회', '국토교통위원회', false],
+    [undefined, null, '보건복지위원회', '보건복지위원회', false],
+    ['', '', 123, '보건복지위원회', false],
+    [{}, {}, '보건복지위원회', '보건복지위원회', false],
+    ['이전', '이전', '', '', false],
+  ])(
+    'projects committee details only when both transitions match: %s',
+    (a, b, x, y, duplicate) => {
+      const data: NotificationPolicyInput = {
+        changedFields: ['committee', 'contentCommittee'],
+        details: [
+          { fieldPath: 'committee', beforeValue: a, afterValue: x },
+          { fieldPath: 'contentCommittee', beforeValue: b, afterValue: y },
+        ],
+      };
+      const result = evaluateChangeNotification(data);
+      expect(result.deliver).toBe(true);
+      expect(result.visibleFields).toContain('committee');
+      expect(result.visibleFields.includes('contentCommittee')).toBe(
+        !duplicate,
+      );
+    },
+  );
+  it('retains a lone committee detail and incomplete primary payload', () => {
+    expect(
+      decision('contentCommittee', null, '보건복지위원회').visibleFields,
+    ).toEqual(['contentCommittee']);
+    const result = evaluateChangeNotification({
+      changedFields: ['committee', 'contentCommittee'],
+      details: [
+        {
+          fieldPath: 'contentCommittee',
+          beforeValue: null,
+          afterValue: '보건복지위원회',
+        },
+      ],
+    });
+    expect(result.reason).toBe('incomplete_input');
+    expect(result.visibleFields).toContain('contentCommittee');
+  });
+
   it.each(['ㆍ', '‧', '․', '⋅', '･', '·'])(
     'suppresses observed separator loss in Hangul text: %s',
     (separator) => {
@@ -521,7 +584,7 @@ describe('regressions derived from local SQLite history', () => {
     },
   );
 
-  it('keeps an observed PAL transition after removing only its text noise', () => {
+  it('keeps an observed PAL transition after removing text noise and duplicate committee detail', () => {
     const result = evaluateChangeNotification({
       changedFields: [
         'contentId',
@@ -558,7 +621,12 @@ describe('regressions derived from local SQLite history', () => {
     });
     expect(result.deliver).toBe(true);
     expect(result.visibleFields).not.toContain('proposalReason');
-    expect(result.visibleFields).toHaveLength(5);
+    expect(result.visibleFields).toEqual([
+      'contentId',
+      'committee',
+      'referralDate',
+      'noticePeriod',
+    ]);
     expect(result.semanticEvents).toContain('pal_target_available');
   });
 });
@@ -807,11 +875,11 @@ describe('policy revision identity', () => {
   it('stamps both normal and incomplete decisions with the refined policy version', () => {
     expect(
       decision('committee', '재정경제기획', '재정경제기획위원회').policyVersion,
-    ).toBe(5);
+    ).toBe(6);
     expect(
       evaluateChangeNotification({ changedFields: ['committee'] })
         .policyVersion,
-    ).toBe(5);
+    ).toBe(6);
   });
 });
 
