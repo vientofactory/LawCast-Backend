@@ -1,6 +1,10 @@
 import { type CachedNotice } from '../../types/cache.types';
 import { type ChangeNotificationPayload } from './notification.service';
-import { BeforeApplicationShutdown, Injectable } from '@nestjs/common';
+import {
+  BeforeApplicationShutdown,
+  Injectable,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
@@ -31,7 +35,9 @@ export interface DeliveryMessage {
 
 /** Best-effort telemetry, never an outbox or a condition for provider dispatch. */
 @Injectable()
-export class NotificationDeliveryJournalService implements BeforeApplicationShutdown {
+export class NotificationDeliveryJournalService
+  implements BeforeApplicationShutdown, OnModuleInit
+{
   private readonly logger = LoggerUtils.getContextLogger(
     NotificationDeliveryJournalService.name,
   );
@@ -51,6 +57,7 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
   private handle: FileHandle | null = null;
   private writtenBytes = 0;
   private closed = false;
+  private storageReady = false;
 
   constructor(config: ConfigService) {
     const directory = config
@@ -70,6 +77,28 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
       this.logger.log(
         'Delivery journal enabled; best-effort records do not prove user receipt',
       );
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.directory) return;
+    try {
+      await this.prepareDirectory();
+      const file = path.join(this.directory, `.readiness-${randomUUID()}`);
+      const probe = await fs.open(file, 'wx', 0o600);
+      try {
+        await probe.writeFile('journal-write-probe\n');
+      } finally {
+        await probe.close().catch(() => undefined);
+        await fs.unlink(file);
+      }
+      this.storageReady = true;
+      this.logger.log('Delivery journal storage ready');
+    } catch {
+      this.storageReady = false;
+      this.logger.warn(
+        'Delivery journal storage not ready; provider dispatch is unchanged',
+      );
+    }
   }
 
   begin(
@@ -109,7 +138,7 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
           Buffer.byteLength(serialized) > this.recordBytesLimit / 2
             ? { omitted: 'oversized', bytes: Buffer.byteLength(serialized) }
             : payload,
-        source: message.source,
+        source: this.snapshotSource(message.source),
       });
     } catch {
       this.drop('serialization');
@@ -139,6 +168,7 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
   health() {
     return {
       enabled: this.directory !== null,
+      storageReady: this.storageReady,
       pendingRecords: this.queue.length,
       pendingBytes: this.pendingBytes,
       droppedRecords: this.droppedRecords,
@@ -155,6 +185,20 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
     this.closed = true;
     await this.flush();
     await this.closeHandle();
+    this.storageReady = false;
+  }
+
+  private snapshotSource(source: unknown): unknown {
+    try {
+      const serialized = JSON.stringify(source);
+      if (serialized === undefined) return undefined;
+      const bytes = Buffer.byteLength(serialized);
+      if (bytes > this.recordBytesLimit / 4)
+        return { omitted: 'oversized', bytes };
+      return JSON.parse(serialized);
+    } catch {
+      return { omitted: 'serialization_error' };
+    }
   }
 
   private enqueue(record: Record<string, unknown>): void {
@@ -206,6 +250,7 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
         await this.handle.writeFile(line, 'utf8');
         this.writtenBytes += bytes;
       } catch {
+        this.storageReady = false;
         this.writeFailures++;
         this.drop('write_failure');
         await this.closeHandle();
@@ -218,11 +263,7 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
 
   private async rotate(): Promise<void> {
     await this.closeHandle();
-    await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const directory = await fs.lstat(this.directory);
-    if (!directory.isDirectory() || directory.isSymbolicLink())
-      throw new Error('Journal directory is not private storage');
-    await fs.chmod(this.directory, 0o700);
+    await this.prepareDirectory();
     await this.prune();
     this.handle = await fs.open(
       path.join(this.directory, `delivery-${Date.now()}-${randomUUID()}.jsonl`),
@@ -230,6 +271,18 @@ export class NotificationDeliveryJournalService implements BeforeApplicationShut
       0o600,
     );
     this.writtenBytes = 0;
+    this.storageReady = true;
+  }
+
+  private async prepareDirectory(): Promise<void> {
+    await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const directory = await fs.lstat(this.directory);
+    if (!directory.isDirectory() || directory.isSymbolicLink())
+      throw new Error('Journal directory is not private storage');
+    if ((directory.mode & 0o077) !== 0 || directory.uid !== process.getuid())
+      throw new Error(
+        'Journal directory must already be private and application-owned',
+      );
   }
 
   private async prune(): Promise<void> {

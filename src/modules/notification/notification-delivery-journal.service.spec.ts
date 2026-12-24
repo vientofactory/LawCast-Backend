@@ -161,6 +161,51 @@ describe('NotificationDeliveryJournalService', () => {
     });
   });
 
+  it('keeps rendered content when large source metadata exceeds the row budget', async () => {
+    const source = {
+      items: Array.from({ length: 1000 }, () => ({
+        eventHash: 'a'.repeat(64),
+        changedFields: Array(30).fill('contentProposalReason'),
+      })),
+    };
+    journal.finish(
+      journal.begin({ ...message, source }, 1),
+      'library_resolved',
+    );
+    const rows = await records();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].payload).toEqual(message.payload());
+    expect(rows[0].source).toMatchObject({ omitted: 'oversized' });
+    expect(journal.health().droppedRecords).toBe(0);
+  });
+
+  it('does not chmod an existing shared storage directory', async () => {
+    await fs.chmod(directory, 0o755);
+    journal.begin(message, 1);
+    await journal.flush();
+    expect((await fs.stat(directory)).mode & 0o777).toBe(0o755);
+    expect(journal.health().writeFailures).toBe(1);
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+
+  it('prepares private storage in a fresh image before switching to the app user', async () => {
+    const dockerfile = await fs.readFile(
+      path.resolve(__dirname, '../../../Dockerfile'),
+      'utf8',
+    );
+    const mkdir = dockerfile.indexOf(
+      'mkdir -p /app/data /app/logs/notification-deliveries',
+    );
+    expect(mkdir).toBeGreaterThanOrEqual(0);
+    expect(
+      dockerfile.indexOf('chmod 0700 /app/logs/notification-deliveries', mkdir),
+    ).toBeGreaterThan(mkdir);
+    expect(
+      dockerfile.indexOf('RUN chown -R nestjs:nodejs /app\n', mkdir),
+    ).toBeGreaterThan(mkdir);
+    expect(dockerfile.indexOf('USER nestjs')).toBeGreaterThan(mkdir);
+  });
+
   it('contains serialization faults and reports telemetry loss', async () => {
     const payload = () => {
       throw new Error('private endpoint');
@@ -177,6 +222,44 @@ describe('NotificationDeliveryJournalService', () => {
       outcome: 'provider_accepted',
       droppedRecords: 1,
     });
+  });
+
+  it('keeps the body when optional source metadata is cyclic', async () => {
+    const source: Record<string, unknown> = {};
+    source.self = source;
+    journal.finish(
+      journal.begin({ ...message, source }, 1),
+      'library_resolved',
+    );
+    const rows = await records();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].payload).toEqual(message.payload());
+    expect(rows[0].source).toEqual({ omitted: 'serialization_error' });
+    expect(journal.health().droppedRecords).toBe(0);
+  });
+
+  it('verifies actual storage at startup without leaving a probe or sending notifications', async () => {
+    await journal.onModuleInit();
+    expect(journal.health()).toMatchObject({
+      enabled: true,
+      storageReady: true,
+      pendingRecords: 0,
+    });
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+
+  it('contains read-only startup failure and recovers on a later write', async () => {
+    const spy = jest
+      .spyOn(fs, 'open')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('read only'), { code: 'EROFS' }),
+      );
+    await expect(journal.onModuleInit()).resolves.toBeUndefined();
+    expect(journal.health().storageReady).toBe(false);
+    spy.mockRestore();
+    journal.finish(journal.begin(message, 1), 'library_resolved');
+    expect(await records()).toHaveLength(2);
+    expect(journal.health().storageReady).toBe(true);
   });
 
   it('bounds the queue, drains every admitted row and reports gaps', async () => {
