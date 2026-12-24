@@ -1,3 +1,6 @@
+import { SharedModule } from '../shared/shared.module';
+import { NoticeOgImageService } from './notice-og-image.service';
+import { NoticeOgImageController } from './notice-og-image.controller';
 import { NoticeSitemapController } from './notice-sitemap.controller';
 import { NoticeSitemapService } from './notice-sitemap.service';
 import { Module } from '@nestjs/common';
@@ -19,12 +22,14 @@ import { ChangeTrackingModule } from '../change-tracking/change-tracking.module'
       NoticeArchiveIntegrityState,
     ]),
     ChangeTrackingModule,
+    SharedModule,
   ],
-  controllers: [NoticeSitemapController],
+  controllers: [NoticeSitemapController, NoticeOgImageController],
   providers: [
     NoticeArchiveService,
     ProposalStatisticsService,
     NoticeSitemapService,
+    NoticeOgImageService,
   ],
   exports: [NoticeArchiveService, ProposalStatisticsService],
 })
