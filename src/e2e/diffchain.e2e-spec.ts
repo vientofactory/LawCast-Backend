@@ -194,6 +194,7 @@ describe('Diffchain API (e2e)', () => {
           useValue: {
             processNotificationBatch: jest.fn(),
             processChangeNotificationBatch: jest.fn(),
+            flushPendingNotifications: jest.fn().mockResolvedValue(undefined),
           },
         },
         {

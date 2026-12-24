@@ -36,6 +36,7 @@ export function buildFrontendUrl(
 export function getChangeNotificationCategory(
   payload: ChangeNotificationPayload,
 ): 'regular' | 'ended' | 'transition' | 'deleted' {
+  if (payload.notificationCategory) return payload.notificationCategory;
   if (
     payload.source === 'archive:source-missing' ||
     (payload.changedFields.includes('lifecycleStatus') &&
