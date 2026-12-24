@@ -1049,21 +1049,7 @@ export class NotificationService {
   private categorizeWebhookError(error: any): string {
     if (error.response?.status) {
       const status = error.response.status;
-      const { NOT_FOUND, UNAUTHORIZED, FORBIDDEN, TOO_MANY_REQUESTS } =
-        APP_CONSTANTS.DISCORD.API.ERROR_CODES;
-
-      switch (status) {
-        case NOT_FOUND:
-          return 'NOT_FOUND';
-        case UNAUTHORIZED:
-          return 'UNAUTHORIZED';
-        case FORBIDDEN:
-          return 'FORBIDDEN';
-        case TOO_MANY_REQUESTS:
-          return 'RATE_LIMITED';
-        default:
-          return 'INVALID_WEBHOOK';
-      }
+      return this.categorizeWebhookStatus(status);
     }
 
     // Extract information from discord-webhook-node library error messages
@@ -1074,21 +1060,7 @@ export class NotificationService {
       const statusMatch = message.match(/(\d{3}) status code/);
       if (statusMatch) {
         const status = parseInt(statusMatch[1]);
-        const { NOT_FOUND, UNAUTHORIZED, FORBIDDEN, TOO_MANY_REQUESTS } =
-          APP_CONSTANTS.DISCORD.API.ERROR_CODES;
-
-        switch (status) {
-          case NOT_FOUND:
-            return 'NOT_FOUND';
-          case UNAUTHORIZED:
-            return 'UNAUTHORIZED';
-          case FORBIDDEN:
-            return 'FORBIDDEN';
-          case TOO_MANY_REQUESTS:
-            return 'RATE_LIMITED';
-          default:
-            return 'INVALID_WEBHOOK';
-        }
+        return this.categorizeWebhookStatus(status);
       }
 
       // Extract Discord API error codes
@@ -1122,6 +1094,24 @@ export class NotificationService {
     }
 
     return 'UNKNOWN_ERROR';
+  }
+
+  private categorizeWebhookStatus(status: any): string {
+    const { NOT_FOUND, UNAUTHORIZED, FORBIDDEN, TOO_MANY_REQUESTS } =
+      APP_CONSTANTS.DISCORD.API.ERROR_CODES;
+
+    switch (status) {
+      case NOT_FOUND:
+        return 'NOT_FOUND';
+      case UNAUTHORIZED:
+        return 'UNAUTHORIZED';
+      case FORBIDDEN:
+        return 'FORBIDDEN';
+      case TOO_MANY_REQUESTS:
+        return 'RATE_LIMITED';
+      default:
+        return 'INVALID_WEBHOOK';
+    }
   }
 
   /**

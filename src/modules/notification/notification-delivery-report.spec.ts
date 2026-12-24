@@ -65,6 +65,7 @@ describe('analyzeDeliveryJournal', () => {
       possibleReduction: 1,
     });
     expect(report.quality).toBe('retained_records_only');
+    expect(report).toMatchSnapshot();
     expect(JSON.stringify(report)).not.toContain('법률안 변경');
   });
 

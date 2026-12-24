@@ -1,0 +1,55 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`analyzeDeliveryJournal separates recipient fan-out, logical messages and provider invocation counts 1`] = `
+{
+  "attempts": 3,
+  "duplicateRows": 0,
+  "files": 1,
+  "hourly": [
+    {
+      "attempts": 3,
+      "category": "change notification",
+      "channel": "discord",
+      "completedInvocations": 3,
+      "hour": "2026-12-24T00:00:00Z",
+    },
+  ],
+  "invalidRows": 0,
+  "missingFiles": 0,
+  "modelOnly": {
+    "categoryBucketUpperBounds": [
+      {
+        "minutes": 5,
+        "possibleReduction": 1,
+        "retainedBuckets": 2,
+      },
+      {
+        "minutes": 30,
+        "possibleReduction": 1,
+        "retainedBuckets": 2,
+      },
+      {
+        "minutes": 60,
+        "possibleReduction": 1,
+        "retainedBuckets": 2,
+      },
+    ],
+    "caveats": [
+      "Not actual notification suppression or user receipts.",
+      "Discord library internal retries are unobserved; resolution is not provider acceptance.",
+      "Models exclude omitted content and retry duplicates, preserve channel/recipient/category, and do not assess urgency or semantic equivalence.",
+      "Retained files can miss evicted history, crash tails and unpersisted gaps; no completeness guarantee.",
+    ],
+    "completedRecipientMessages": 3,
+    "identicalDisplayWithin30Minutes": 1,
+  },
+  "orphanResults": 0,
+  "outcomes": {
+    "library_resolved": 3,
+  },
+  "quality": "retained_records_only",
+  "reportedDroppedRecords": 0,
+  "scope": "application_invocations_not_user_receipts",
+  "unfinishedAttempts": 0,
+}
+`;
