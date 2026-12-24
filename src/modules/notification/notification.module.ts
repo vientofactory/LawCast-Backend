@@ -5,6 +5,7 @@ import { SharedModule } from '../shared/shared.module';
 import { WebhookModule } from '../webhook/webhook.module';
 import { DiscordBridgeModule } from '../discord-bridge/discord-bridge.module';
 import { NotificationService } from './notification.service';
+import { NotificationDeliveryJournalService } from './notification-delivery-journal.service';
 import { NotificationBatchService } from './notification-batch.service';
 import { NotificationOrchestratorService } from './notification-orchestrator.service';
 import { WebhookRegistrationService } from './webhook-registration.service';
@@ -28,6 +29,7 @@ import { DiscussionThread } from '../discussions/entities/discussion-thread.enti
     ]),
   ],
   providers: [
+    NotificationDeliveryJournalService,
     NotificationService,
     NotificationBatchService,
     NotificationOrchestratorService,

@@ -86,8 +86,10 @@ COPY --from=builder /app/package*.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/vendor ./vendor
 
-# Create data directory for SQLite database
-RUN mkdir -p /app/data && chown -R nestjs:nodejs /app/data
+# Create data and private delivery-log directories before initializing named volumes.
+RUN mkdir -p /app/data /app/logs/notification-deliveries \
+    && chmod 0700 /app/logs/notification-deliveries \
+    && chown -R nestjs:nodejs /app/data
 
 # Change ownership of the app directory
 RUN chown -R nestjs:nodejs /app

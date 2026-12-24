@@ -1,4 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import {
+  NotificationDeliveryJournalService,
+  buildDeliveryJournalSource,
+} from './notification-delivery-journal.service';
 import { ConfigService } from '@nestjs/config';
 import {
   MessageBuilder,
@@ -87,6 +92,8 @@ export class NotificationService {
   constructor(
     private cacheService: CacheService,
     private configService: ConfigService,
+    @Optional()
+    private readonly deliveryJournal?: NotificationDeliveryJournalService,
   ) {
     this.rateLimitAdmission = new DiscordRateLimitAdmission(this.cacheService);
   }
@@ -108,6 +115,7 @@ export class NotificationService {
       username: 'LawCast 알리미',
       context: 'notice notification',
       abortSignal,
+      source: buildDeliveryJournalSource([notice]),
     });
   }
 
@@ -133,6 +141,7 @@ export class NotificationService {
       username: 'LawCast 알리미',
       context: 'notice digest notification',
       abortSignal,
+      source: buildDeliveryJournalSource(notices),
     });
   }
 
@@ -151,6 +160,7 @@ export class NotificationService {
       username: 'LawCast 변경 추적',
       context: 'change notification',
       abortSignal,
+      source: buildDeliveryJournalSource([payload]),
     });
   }
 
@@ -164,6 +174,7 @@ export class NotificationService {
       username: 'LawCast 변경 추적',
       context: 'notice period ended notification',
       abortSignal,
+      source: buildDeliveryJournalSource([payload]),
     });
   }
 
@@ -189,6 +200,7 @@ export class NotificationService {
       username: 'LawCast 변경 추적',
       context: 'change digest notification',
       abortSignal,
+      source: buildDeliveryJournalSource(payloads),
     });
   }
 
@@ -214,6 +226,7 @@ export class NotificationService {
       username: 'LawCast 변경 추적',
       context: 'notice period ended digest notification',
       abortSignal,
+      source: buildDeliveryJournalSource(payloads),
     });
   }
 
@@ -227,6 +240,7 @@ export class NotificationService {
       username: 'LawCast 변경 추적',
       context: 'nsm to pal transition notification',
       abortSignal,
+      source: buildDeliveryJournalSource([payload]),
     });
   }
 
@@ -252,6 +266,7 @@ export class NotificationService {
       username: 'LawCast 변경 추적',
       context: 'nsm to pal transition digest notification',
       abortSignal,
+      source: buildDeliveryJournalSource(payloads),
     });
   }
 
@@ -265,6 +280,7 @@ export class NotificationService {
       username: 'LawCast 법률안 무효화 알림',
       context: 'source deleted notification',
       abortSignal,
+      source: buildDeliveryJournalSource([payload]),
     });
   }
 
@@ -290,6 +306,7 @@ export class NotificationService {
       username: 'LawCast 법률안 무효화 알림',
       context: 'source deleted digest notification',
       abortSignal,
+      source: buildDeliveryJournalSource(payloads),
     });
   }
 
@@ -312,12 +329,14 @@ export class NotificationService {
     options: {
       username: string;
       context: string;
+      source?: unknown;
       abortSignal?: AbortSignal;
     },
   ): Promise<NotificationSendResult[]> {
     await this.rateLimitAdmission.hydrate();
 
     const results: NotificationSendResult[] = [];
+    const messageId = randomUUID();
 
     for (const webhook of webhooks) {
       if (options.abortSignal?.aborted) {
@@ -336,16 +355,30 @@ export class NotificationService {
 
       await this.rateLimitAdmission.reserve(webhook.id, options.abortSignal);
 
+      const attempt = this.deliveryJournal?.begin(
+        {
+          messageId,
+          channel: 'discord',
+          category: options.context,
+          payload: () => ({ username: options.username, ...embed.getJSON() }),
+          source: options.source,
+          recordContent: options.context !== 'admin announcement',
+        },
+        webhook.id,
+      );
       try {
         const discordWebhook = new DiscordWebhook(webhook.url);
         discordWebhook.setUsername(options.username);
         await discordWebhook.send(embed);
+        // This library also resolves 429 before its unawaited retry completes.
+        this.deliveryJournal?.finish(attempt, 'library_resolved');
 
         await this.rateLimitAdmission.recordSuccess(webhook.id);
         this.permanentlyFailedWebhooks.delete(webhook.id);
 
         results.push({ webhookId: webhook.id, success: true });
       } catch (error) {
+        this.deliveryJournal?.finish(attempt, 'library_rejected');
         const webhookError = error as {
           response?: { status?: number };
           message?: string;
@@ -1016,21 +1049,7 @@ export class NotificationService {
   private categorizeWebhookError(error: any): string {
     if (error.response?.status) {
       const status = error.response.status;
-      const { NOT_FOUND, UNAUTHORIZED, FORBIDDEN, TOO_MANY_REQUESTS } =
-        APP_CONSTANTS.DISCORD.API.ERROR_CODES;
-
-      switch (status) {
-        case NOT_FOUND:
-          return 'NOT_FOUND';
-        case UNAUTHORIZED:
-          return 'UNAUTHORIZED';
-        case FORBIDDEN:
-          return 'FORBIDDEN';
-        case TOO_MANY_REQUESTS:
-          return 'RATE_LIMITED';
-        default:
-          return 'INVALID_WEBHOOK';
-      }
+      return this.categorizeWebhookStatus(status);
     }
 
     // Extract information from discord-webhook-node library error messages
@@ -1041,21 +1060,7 @@ export class NotificationService {
       const statusMatch = message.match(/(\d{3}) status code/);
       if (statusMatch) {
         const status = parseInt(statusMatch[1]);
-        const { NOT_FOUND, UNAUTHORIZED, FORBIDDEN, TOO_MANY_REQUESTS } =
-          APP_CONSTANTS.DISCORD.API.ERROR_CODES;
-
-        switch (status) {
-          case NOT_FOUND:
-            return 'NOT_FOUND';
-          case UNAUTHORIZED:
-            return 'UNAUTHORIZED';
-          case FORBIDDEN:
-            return 'FORBIDDEN';
-          case TOO_MANY_REQUESTS:
-            return 'RATE_LIMITED';
-          default:
-            return 'INVALID_WEBHOOK';
-        }
+        return this.categorizeWebhookStatus(status);
       }
 
       // Extract Discord API error codes
@@ -1089,6 +1094,24 @@ export class NotificationService {
     }
 
     return 'UNKNOWN_ERROR';
+  }
+
+  private categorizeWebhookStatus(status: any): string {
+    const { NOT_FOUND, UNAUTHORIZED, FORBIDDEN, TOO_MANY_REQUESTS } =
+      APP_CONSTANTS.DISCORD.API.ERROR_CODES;
+
+    switch (status) {
+      case NOT_FOUND:
+        return 'NOT_FOUND';
+      case UNAUTHORIZED:
+        return 'UNAUTHORIZED';
+      case FORBIDDEN:
+        return 'FORBIDDEN';
+      case TOO_MANY_REQUESTS:
+        return 'RATE_LIMITED';
+      default:
+        return 'INVALID_WEBHOOK';
+    }
   }
 
   /**

@@ -1,4 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import {
+  NotificationDeliveryJournalService,
+  buildDeliveryJournalSource,
+  type DeliveryMessage,
+} from './notification-delivery-journal.service';
 import { ConfigService } from '@nestjs/config';
 import { type CachedNotice } from '../../types/cache.types';
 import { LoggerUtils } from '../../utils/logger.utils';
@@ -65,6 +71,8 @@ export class WebPushNotificationService {
   constructor(
     private readonly configService: ConfigService,
     private readonly webPushSubscriptionService: WebPushSubscriptionService,
+    @Optional()
+    private readonly deliveryJournal?: NotificationDeliveryJournalService,
   ) {
     this.webPushEnabled =
       this.configService.get<boolean>('webPush.enabled') === true;
@@ -112,7 +120,10 @@ export class WebPushNotificationService {
         tag: `lawcast-new-${notice.num}`,
         data: { noticeNum: notice.num, type: 'notice_new' },
       },
-      { urgency: WebPushUrgency.NORMAL },
+      {
+        urgency: WebPushUrgency.NORMAL,
+        source: buildDeliveryJournalSource([notice]),
+      },
     );
   }
 
@@ -140,7 +151,10 @@ export class WebPushNotificationService {
         tag: `lawcast-new-digest-${Date.now()}`,
         data: { noticeNums, type: 'notice_new_digest' },
       },
-      { urgency: WebPushUrgency.NORMAL },
+      {
+        urgency: WebPushUrgency.NORMAL,
+        source: buildDeliveryJournalSource(notices),
+      },
     );
   }
 
@@ -194,7 +208,10 @@ export class WebPushNotificationService {
           type,
         },
       },
-      { urgency: WebPushUrgency.NORMAL },
+      {
+        urgency: WebPushUrgency.NORMAL,
+        source: buildDeliveryJournalSource([payload]),
+      },
     );
   }
 
@@ -299,14 +316,17 @@ export class WebPushNotificationService {
           type,
         },
       },
-      { urgency: WebPushUrgency.NORMAL },
+      {
+        urgency: WebPushUrgency.NORMAL,
+        source: buildDeliveryJournalSource(payloads),
+      },
     );
   }
 
   private async sendBatch(
     subscriptions: WebPushSubscription[],
     payload: WebPushPayload,
-    options: { urgency: WebPushUrgency },
+    options: { urgency: WebPushUrgency; source?: unknown },
   ): Promise<WebPushDispatchSummary> {
     if (!this.isEnabled() || subscriptions.length === 0) {
       return {
@@ -328,6 +348,14 @@ export class WebPushNotificationService {
     }
 
     const serializedPayload = JSON.stringify(payload);
+    const message: DeliveryMessage = {
+      messageId: randomUUID(),
+      channel: 'web_push',
+      category: String(payload.data?.type ?? 'unknown'),
+      payload: () => payload,
+      recordContent: String(payload.data?.type).startsWith('notice_'),
+      source: options.source,
+    };
 
     const results = await this.dispatchWithConcurrency(
       subscriptions,
@@ -337,6 +365,7 @@ export class WebPushNotificationService {
           serializedPayload,
           options,
           webPush,
+          message,
         ),
       Math.min(this.webPushSendConcurrency, subscriptions.length),
     );
@@ -358,12 +387,18 @@ export class WebPushNotificationService {
   private async sendSingleWithRetry(
     subscription: WebPushSubscription,
     serializedPayload: string,
-    options: { urgency: WebPushUrgency },
+    options: { urgency: WebPushUrgency; source?: unknown },
     webPush: WebPushLike,
+    message: DeliveryMessage,
   ): Promise<{ success: boolean; deactivated: boolean }> {
     for (let attempt = 1; attempt <= this.webPushMaxAttempts; attempt++) {
+      const journalAttempt = this.deliveryJournal?.begin(
+        message,
+        subscription.id,
+        attempt,
+      );
       try {
-        await webPush.sendNotification(
+        const response = await webPush.sendNotification(
           {
             endpoint: subscription.endpoint,
             keys: {
@@ -378,6 +413,11 @@ export class WebPushNotificationService {
           },
         );
 
+        this.deliveryJournal?.finish(
+          journalAttempt,
+          'provider_accepted',
+          this.extractStatusCode(response),
+        );
         await this.webPushSubscriptionService.markSuccess(
           subscription.id,
           subscription.endpoint,
@@ -385,6 +425,11 @@ export class WebPushNotificationService {
         return { success: true, deactivated: false };
       } catch (error) {
         const statusCode = this.extractStatusCode(error);
+        this.deliveryJournal?.finish(
+          journalAttempt,
+          'provider_rejected',
+          statusCode,
+        );
         const shouldDeactivate = statusCode === 404 || statusCode === 410;
         const isRetryable = this.isRetryableError(error, statusCode);
         const hasNextAttempt = attempt < this.webPushMaxAttempts;
