@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { ApiController } from '../../controllers/api.controller';
+import { AiSummaryService } from '../ai-summary/ai-summary.service';
 import { OllamaClientService } from '../ollama/ollama-client.service';
 import { RuntimeStatsService } from './runtime-stats.service';
 
@@ -43,6 +44,7 @@ describe('runtime telemetry while a real stats HTTP dependency waits', () => {
     const client = new OllamaClientService({
       get: (key: string, fallback: unknown) => values[key] ?? fallback,
     } as ConfigService);
+    const summary = new AiSummaryService(client);
     const service = new RuntimeStatsService(
       { get: async () => null } as never,
       {} as never,
@@ -58,7 +60,7 @@ describe('runtime telemetry while a real stats HTTP dependency waits', () => {
         { getDetailedStatsForApi: async () => ({ total: 0 }) } as never,
         {
           getCacheInfo: async () => ({ lastUpdated: null }),
-          getOllamaMetrics: () => client.getMetrics(),
+          getOllamaMetrics: () => summary.getMetrics(),
           getSchedulerExecutionState: () => ({
             isProcessing: false,
             isPendingProcessing: false,

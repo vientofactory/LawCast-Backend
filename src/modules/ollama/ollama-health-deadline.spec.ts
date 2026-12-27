@@ -43,11 +43,7 @@ describe('Ollama health deadlines with a real local HTTP dependency', () => {
         });
       } else if (request.url === '/api/generate') {
         void delay(200).then(() =>
-          response.end(
-            JSON.stringify({
-              response: '세액공제 확대로 기업 투자를 촉진합니다.',
-            }),
-          ),
+          response.end(JSON.stringify({ response: 'raw generation response' })),
         );
       } else {
         response.writeHead(404).end();
@@ -112,12 +108,12 @@ describe('Ollama health deadlines with a real local HTTP dependency', () => {
   });
 
   it('allows generation to outlive a health timeout on the same client', async () => {
-    const [health, summary] = await Promise.all([
+    const [health, result] = await Promise.all([
       service.getMetrics(),
-      service.summarizeProposal('법률안', '투자를 지원합니다.'),
+      service.generate({ prompt: 'fixture request' }),
     ]);
     expect(health.health.status).toBe('unhealthy');
-    expect(summary).toBe('세액공제 확대로 기업 투자를 촉진합니다.');
+    expect(result).toBe('raw generation response');
     expect((service as any).client.defaults.timeout).toBe(1800000);
   });
 });

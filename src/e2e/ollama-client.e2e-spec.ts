@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { ConfigModule } from '@nestjs/config';
 import type { IContentData, ITableData } from 'pal-crawl';
 import appConfig from '../config/app.config';
-import { OllamaModule } from '../modules/ollama/ollama.module';
-import { OllamaClientService } from '../modules/ollama/ollama-client.service';
+import { AiSummaryModule } from '../modules/ai-summary/ai-summary.module';
+import { AiSummaryService } from '../modules/ai-summary/ai-summary.service';
 import { BrowserLeaseManagerService } from '../modules/crawling/browser-lease-manager.service';
 import { CrawlingCoreService } from '../modules/crawling/crawling-core.service';
 
@@ -64,9 +64,9 @@ function assertSummary(summary: string | null): void {
   expect(summary!.length).toBeLessThanOrEqual(1200);
 }
 
-describe('OllamaClientService (e2e)', () => {
+describe('AiSummaryService (e2e)', () => {
   let moduleRef: TestingModule;
-  let service: OllamaClientService;
+  let service: AiSummaryService;
   let crawlService: CrawlingCoreService;
 
   let activeProposals: ProposalSample[] = [];
@@ -86,11 +86,11 @@ describe('OllamaClientService (e2e)', () => {
               '.env.production',
             ],
           }),
-          OllamaModule,
+          AiSummaryModule,
         ],
       }).compile();
 
-      service = moduleRef.get<OllamaClientService>(OllamaClientService);
+      service = moduleRef.get<AiSummaryService>(AiSummaryService);
       crawlService = new CrawlingCoreService(new BrowserLeaseManagerService());
 
       if (runOllamaE2E) {

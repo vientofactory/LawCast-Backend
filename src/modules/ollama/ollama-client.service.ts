@@ -2,28 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios, { AxiosInstance } from 'axios';
 import { LoggerUtils } from '../../utils/logger.utils';
-import {
-  AI_SUMMARY_MODEL_NUM_PREDICT,
-  AI_SUMMARY_MODEL_TEMPERATURE,
-  buildAiSummaryPrompt,
-} from './ai-summary-prompt.util';
+
+export interface OllamaGenerateRequest {
+  prompt: string;
+  format?: object;
+  options?: { temperature?: number; num_predict?: number };
+}
 
 interface OllamaGenerateResponse {
-  // Basic response fields
-  model: string;
-  created_at: string;
-  response: string;
-
-  // Below fields may not be available when response is streamed
-  done?: boolean;
-  done_reason?: string;
-  context?: number[];
-  total_duration?: number;
-  load_duration?: number;
-  prompt_eval_count?: number;
-  prompt_eval_duration?: number;
-  eval_count?: number;
-  eval_duration?: number;
+  response?: unknown;
 }
 
 interface OllamaTagsResponse {
@@ -47,17 +34,6 @@ export interface OllamaRuntimeMetrics {
   enabled: boolean;
   configured: boolean;
   model: string | null;
-  summary: {
-    total: number;
-    success: number;
-    failed: number;
-    skipped: number;
-    successRate: number;
-    lastLatencyMs: number | null;
-    lastSuccessAt: string | null;
-    lastFailureAt: string | null;
-    lastError: string | null;
-  };
   health: {
     status: OllamaHealthStatus;
     lastCheckedAt: string | null;
@@ -75,18 +51,7 @@ export class OllamaClientService {
   private readonly client: AxiosInstance | null;
   private readonly enabled: boolean;
   private readonly model: string;
-  private readonly modelTemperature = AI_SUMMARY_MODEL_TEMPERATURE;
-  private readonly modelNumPredict = AI_SUMMARY_MODEL_NUM_PREDICT;
   private readonly healthCacheTtlMs = 30000;
-
-  private summaryTotal = 0;
-  private summarySuccess = 0;
-  private summaryFailed = 0;
-  private summarySkipped = 0;
-  private lastSummaryLatencyMs: number | null = null;
-  private lastSummarySuccessAt: Date | null = null;
-  private lastSummaryFailureAt: Date | null = null;
-  private lastSummaryError: string | null = null;
 
   private healthStatus: OllamaHealthStatus = AIHealthStatus.Unknown;
   private lastHealthCheckedAt: Date | null = null;
@@ -116,7 +81,7 @@ export class OllamaClientService {
         ? AIHealthStatus.Misconfigured
         : AIHealthStatus.Disabled;
       this.logger.log(
-        'Ollama summarization is disabled. Set OLLAMA_ENABLED=true with OLLAMA_API_URL and OLLAMA_MODEL to enable it.',
+        'Ollama is disabled or misconfigured. Set OLLAMA_ENABLED=true with OLLAMA_API_URL and OLLAMA_MODEL to enable it.',
       );
       return;
     }
@@ -131,65 +96,34 @@ export class OllamaClientService {
     });
   }
 
-  /**
-   * Summarizes a legislative proposal using the Ollama model.
-   * @param title The title of the legislative proposal.
-   * @param proposalReason The reason and main content of the proposal.
-   * @returns A summary sentence or null if summarization fails.
-   */
-  async summarizeProposal(
-    title: string,
-    proposalReason: string,
-  ): Promise<string | null> {
-    if (!this.enabled || !this.client) {
-      this.summarySkipped += 1;
-      return null;
-    }
+  isConfigured(): boolean {
+    return !!this.client;
+  }
 
-    const prompt = this.getSummarizationPrompt(title, proposalReason);
-
-    const payload = {
-      model: this.model,
-      prompt,
-      stream: false,
-      options: {
-        temperature: this.modelTemperature,
-        num_predict: this.modelNumPredict,
-      },
-    };
-
+  /** One raw provider request; domain policy, acceptance and retries belong to the caller. */
+  async generate(request: OllamaGenerateRequest): Promise<unknown> {
+    if (!this.client) throw new Error('Ollama is disabled or misconfigured');
+    const startedAt = Date.now();
     try {
-      this.summaryTotal += 1;
-      const requestStartedAt = Date.now();
-
-      // Generate response
       const response = await this.client.post<OllamaGenerateResponse>(
         '/api/generate',
-        payload,
+        {
+          ...request,
+          model: this.model,
+          stream: false,
+        },
       );
-
-      this.summarySuccess += 1;
-      this.lastSummaryLatencyMs = Date.now() - requestStartedAt;
-      this.lastSummarySuccessAt = new Date();
-      this.lastSummaryError = null;
       this.healthStatus = AIHealthStatus.Healthy;
-      this.lastHealthCheckedAt = this.lastSummarySuccessAt;
-      this.lastHealthLatencyMs = this.lastSummaryLatencyMs;
+      this.lastHealthCheckedAt = new Date();
+      this.lastHealthLatencyMs = Date.now() - startedAt;
       this.lastHealthError = null;
-
-      // Normalize and return the summary
-      const summary = this.normalizeSummary(response.data.response, title);
-      return summary;
+      return response.data?.response;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.summaryFailed += 1;
-      this.lastSummaryFailureAt = new Date();
-      this.lastSummaryError = message;
       this.healthStatus = AIHealthStatus.Unhealthy;
-      this.lastHealthCheckedAt = this.lastSummaryFailureAt;
-      this.lastHealthError = message;
-      this.logger.warn(`Failed to summarize proposal with Ollama: ${message}`);
-      return null;
+      this.lastHealthCheckedAt = new Date();
+      this.lastHealthError =
+        error instanceof Error ? error.message : String(error);
+      throw error;
     }
   }
 
@@ -206,22 +140,6 @@ export class OllamaClientService {
       enabled: this.enabled,
       configured: !!this.client,
       model: this.model?.trim() ? this.model : null,
-      summary: {
-        total: this.summaryTotal,
-        success: this.summarySuccess,
-        failed: this.summaryFailed,
-        skipped: this.summarySkipped,
-        successRate:
-          this.summaryTotal > 0
-            ? Number(
-                ((this.summarySuccess / this.summaryTotal) * 100).toFixed(1),
-              )
-            : 0,
-        lastLatencyMs: this.lastSummaryLatencyMs,
-        lastSuccessAt: this.lastSummarySuccessAt?.toISOString() || null,
-        lastFailureAt: this.lastSummaryFailureAt?.toISOString() || null,
-        lastError: this.lastSummaryError,
-      },
       health: {
         status: this.healthStatus,
         lastCheckedAt: this.lastHealthCheckedAt?.toISOString() || null,
@@ -283,72 +201,5 @@ export class OllamaClientService {
       this.lastHealthLatencyMs = Date.now() - startedAt;
       this.lastHealthError = message;
     }
-  }
-
-  /**
-   * Normalizes the raw response from the model to extract a clean summary sentence.
-   * @param rawSummary The raw text response from the model.
-   * @param title The original proposal title, used to remove redundant mentions.
-   * @returns A cleaned summary sentence or null if it cannot be extracted.
-   */
-  private normalizeSummary(rawSummary: string, title: string): string | null {
-    if (!rawSummary) {
-      return null;
-    }
-
-    const collapseWhitespace = (value: string): string =>
-      value
-        .replace(/[\r\n]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-    let normalized = collapseWhitespace(rawSummary)
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/^[#>*\-\d.\s]+/, '')
-      .replace(/^(요약|설명|참고)\s*[:：]\s*/i, '')
-      .replace(/[*_~()[\]]/g, '')
-      .replace(/["'`]/g, '')
-      .trim();
-
-    if (!normalized) {
-      return null;
-    }
-
-    const sentenceParts = normalized
-      .split(/(?<=[.!?。])\s+/)
-      .map((part) => part.trim())
-      .filter(Boolean);
-
-    normalized = sentenceParts[0] ?? normalized;
-
-    if (!normalized) {
-      return null;
-    }
-
-    if (title && normalized.includes(title)) {
-      normalized = normalized.split(title).join('').trim();
-      normalized = normalized.replace(/^(은|는|이|가)\s*/, '').trim();
-    }
-
-    normalized = collapseWhitespace(normalized);
-
-    if (!normalized) {
-      return null;
-    }
-
-    return normalized;
-  }
-
-  /**
-   * Constructs the prompt for the summarization model based on the proposal title and reason.
-   * @param title The title of the legislative proposal.
-   * @param proposalReason The reason and main content of the proposal.
-   * @returns A formatted prompt string to be sent to the model.
-   */
-  private getSummarizationPrompt(
-    title: string,
-    proposalReason: string,
-  ): string {
-    return buildAiSummaryPrompt(title, proposalReason);
   }
 }

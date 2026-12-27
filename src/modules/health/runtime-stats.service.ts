@@ -38,7 +38,7 @@ import type {
   TransparencyStats,
 } from './runtime-stats.types';
 import { StatsReadTrace } from './stats-read-trace';
-import { getAiSummaryTransparencyInfo } from '../ollama/ai-summary-prompt.util';
+import { getAiSummaryTransparencyInfo } from '../ai-summary/ai-summary-prompt.util';
 
 @Injectable()
 export class RuntimeStatsService implements OnModuleInit, OnModuleDestroy {

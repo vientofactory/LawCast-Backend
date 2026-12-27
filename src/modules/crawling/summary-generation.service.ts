@@ -6,7 +6,7 @@ import {
   type CachedNotice,
 } from '../../types/cache.types';
 import { LoggerUtils } from '../../utils/logger.utils';
-import { OllamaClientService } from '../ollama/ollama-client.service';
+import { AiSummaryService } from '../ai-summary/ai-summary.service';
 import {
   NoticeArchiveService,
   type ArchiveSummaryState,
@@ -18,6 +18,7 @@ import {
   isSummaryUnavailable,
 } from './utils/ai-summary-status.utils';
 
+/** Own notice source resolution, cache/state decisions and statuses, not model execution. */
 @Injectable()
 export class SummaryGenerationService {
   private readonly logger = LoggerUtils.getContextLogger(
@@ -28,7 +29,7 @@ export class SummaryGenerationService {
   };
 
   constructor(
-    private ollamaClientService: OllamaClientService,
+    private aiSummaryService: AiSummaryService,
     private crawlingCoreService: CrawlingCoreService,
     private noticeArchiveService: NoticeArchiveService,
   ) {}
@@ -89,43 +90,30 @@ export class SummaryGenerationService {
           archivedSummaryState &&
           !isSummaryNotRequested(archivedSummaryState.aiSummaryStatus)
         ) {
-          if (
+          const shouldRetry =
             retryUnavailableArchiveSummary &&
-            isSummaryUnavailable(archivedSummaryState.aiSummaryStatus)
-          ) {
+            isSummaryUnavailable(archivedSummaryState.aiSummaryStatus);
+          if (!shouldRetry) {
             if (logOllamaActivity) {
               this.logOllama(
-                `Retry summary ${index + 1}/${notices.length} (archive unavailable: num=${notice.num})`,
+                `Skipping notice ${index + 1}/${notices.length} (archive hit: num=${notice.num})`,
                 phase,
               );
             }
 
-            const retryResult = await this.generateSummaryForNotice(notice, {
-              logOllamaActivity,
-              phase,
-              index,
-              total: notices.length,
-            });
-
             return {
               ...notice,
-              aiSummary: retryResult.aiSummary,
-              aiSummaryStatus: retryResult.aiSummaryStatus,
+              aiSummary: archivedSummaryState.aiSummary,
+              aiSummaryStatus: archivedSummaryState.aiSummaryStatus,
             };
           }
 
           if (logOllamaActivity) {
             this.logOllama(
-              `Skipping notice ${index + 1}/${notices.length} (archive hit: num=${notice.num})`,
+              `Retry summary ${index + 1}/${notices.length} (archive unavailable: num=${notice.num})`,
               phase,
             );
           }
-
-          return {
-            ...notice,
-            aiSummary: archivedSummaryState.aiSummary,
-            aiSummaryStatus: archivedSummaryState.aiSummaryStatus,
-          };
         }
 
         const summaryResult = await this.generateSummaryForNotice(notice, {
@@ -214,24 +202,16 @@ export class SummaryGenerationService {
       }
 
       try {
-        const summary = await this.ollamaClientService.summarizeProposal(
+        return await this.summarizeResolvedSource(
           notice.subject,
           latestReason,
-        );
-
-        if (logOllamaActivity) {
-          this.logOllama(
-            `Response summary ${progressLabel} (num=${notice.num}, success=${!!summary})`,
+          {
+            logOllamaActivity,
             phase,
-          );
-        }
-
-        return {
-          aiSummary: summary,
-          aiSummaryStatus: summary
-            ? AI_SUMMARY_STATUS.READY
-            : AI_SUMMARY_STATUS.UNAVAILABLE,
-        };
+            progressLabel,
+            identity: `num=${notice.num}`,
+          },
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (logOllamaActivity) {
@@ -285,24 +265,16 @@ export class SummaryGenerationService {
         );
       }
 
-      const summary = await this.ollamaClientService.summarizeProposal(
+      return await this.summarizeResolvedSource(
         content?.title || notice.subject,
         proposalReason,
-      );
-
-      if (logOllamaActivity) {
-        this.logOllama(
-          `Response summary ${progressLabel} (contentId=${notice.contentId}, success=${!!summary})`,
+        {
+          logOllamaActivity,
           phase,
-        );
-      }
-
-      return {
-        aiSummary: summary,
-        aiSummaryStatus: summary
-          ? AI_SUMMARY_STATUS.READY
-          : AI_SUMMARY_STATUS.UNAVAILABLE,
-      };
+          progressLabel,
+          identity: `contentId=${notice.contentId}`,
+        },
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
 
@@ -321,6 +293,35 @@ export class SummaryGenerationService {
         aiSummaryStatus: AI_SUMMARY_STATUS.UNAVAILABLE,
       };
     }
+  }
+
+  /** Share inference/result mapping without moving source resolution or caller error boundaries. */
+  private async summarizeResolvedSource(
+    title: string,
+    proposalReason: string,
+    context: {
+      logOllamaActivity: boolean;
+      phase: string;
+      progressLabel: string;
+      identity: string;
+    },
+  ): Promise<{ aiSummary: string | null; aiSummaryStatus: AISummaryStatus }> {
+    const summary = await this.aiSummaryService.summarizeProposal(
+      title,
+      proposalReason,
+    );
+    if (context.logOllamaActivity) {
+      this.logOllama(
+        `Response summary ${context.progressLabel} (${context.identity}, success=${!!summary})`,
+        context.phase,
+      );
+    }
+    return {
+      aiSummary: summary,
+      aiSummaryStatus: summary
+        ? AI_SUMMARY_STATUS.READY
+        : AI_SUMMARY_STATUS.UNAVAILABLE,
+    };
   }
 
   /**
@@ -364,7 +365,7 @@ export class SummaryGenerationService {
    * @returns A boolean indicating whether AI summary generation is enabled.
    */
   isAiSummaryEnabled(): boolean {
-    return this.ollamaClientService.isEnabled();
+    return this.aiSummaryService.isEnabled();
   }
 
   /**

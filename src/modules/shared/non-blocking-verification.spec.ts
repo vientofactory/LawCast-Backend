@@ -4,7 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { WebhookService } from '../webhook/webhook.service';
 import { NotificationService } from '../notification/notification.service';
 import { CacheService } from '../cache/cache.service';
-import { OllamaClientService } from '../ollama/ollama-client.service';
+import { AiSummaryService } from '../ai-summary/ai-summary.service';
 import { NoticeArchiveService } from '../notice/notice-archive.service';
 import { NotificationBatchService } from '../notification/notification-batch.service';
 import { CrawlingSchedulerService } from '../crawling/crawling-scheduler.service';
@@ -39,7 +39,7 @@ describe('Non-blocking Architecture Verification', () => {
       initializeCache: jest.fn(),
     };
 
-    const mockOllamaClientService = {
+    const mockAiSummaryService = {
       isEnabled: jest.fn().mockReturnValue(true),
       summarizeProposal: jest.fn().mockResolvedValue(null),
     };
@@ -84,7 +84,7 @@ describe('Non-blocking Architecture Verification', () => {
         { provide: WebhookService, useValue: mockWebhookService },
         { provide: NotificationService, useValue: mockNotificationService },
         { provide: CacheService, useValue: mockCacheService },
-        { provide: OllamaClientService, useValue: mockOllamaClientService },
+        { provide: AiSummaryService, useValue: mockAiSummaryService },
         { provide: NoticeArchiveService, useValue: mockNoticeArchiveService },
         {
           provide: NotificationBatchService,
