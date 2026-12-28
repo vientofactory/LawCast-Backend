@@ -1,4 +1,4 @@
-import type { getAiSummaryTransparencyInfo } from '../ollama/ai-summary-prompt.util';
+import type { getAiSummaryTransparencyInfo } from '../ai-summary/ai-summary-prompt.util';
 
 export interface ArchiveTransparencyTotals {
   total: number;

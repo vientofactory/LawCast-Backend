@@ -3,7 +3,7 @@ import { CacheInfraModule } from '../cache/cache.module';
 import { NoticeModule } from '../notice/notice.module';
 import { NotificationModule } from '../notification/notification.module';
 import { HealthModule } from '../health/health.module';
-import { OllamaModule } from '../ollama/ollama.module';
+import { AiSummaryModule } from '../ai-summary/ai-summary.module';
 import { DiscordBridgeModule } from '../discord-bridge/discord-bridge.module';
 import { ChangeTrackingModule } from '../change-tracking/change-tracking.module';
 import { BrowserLeaseManagerService } from './browser-lease-manager.service';
@@ -22,7 +22,7 @@ import { NoticeSearchService } from './notice-search.service';
     NoticeModule,
     NotificationModule,
     HealthModule,
-    OllamaModule,
+    AiSummaryModule,
     DiscordBridgeModule,
     ChangeTrackingModule,
   ],

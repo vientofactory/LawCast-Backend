@@ -34,7 +34,7 @@ import { PackagesService } from '../modules/shared/packages.service';
 import { ChangeTrackingService } from '../modules/change-tracking/change-tracking.service';
 import { CrawlingCoreService } from '../modules/crawling/crawling-core.service';
 import { SummaryGenerationService } from '../modules/crawling/summary-generation.service';
-import { OllamaClientService } from '../modules/ollama/ollama-client.service';
+import { AiSummaryService } from '../modules/ai-summary/ai-summary.service';
 import { getTrackedFieldsForCanonVersion } from '../modules/change-tracking/change-tracking-diff.utils';
 import { NoticeChangeSource } from '../modules/change-tracking/notice-change-source.enum';
 import { NoticeArchive } from '../modules/notice/notice-archive.entity';
@@ -869,7 +869,7 @@ describe('Diffchain API (e2e)', () => {
       {
         isEnabled: () => true,
         summarizeProposal,
-      } as unknown as OllamaClientService,
+      } as unknown as AiSummaryService,
       {
         getContent: jest.fn().mockResolvedValue({
           title: 'LIKMS 2209401 상세',
@@ -926,7 +926,7 @@ describe('Diffchain API (e2e)', () => {
       {
         isEnabled: () => true,
         summarizeProposal,
-      } as unknown as OllamaClientService,
+      } as unknown as AiSummaryService,
       { getContent } as unknown as CrawlingCoreService,
       noticeArchiveService,
     );

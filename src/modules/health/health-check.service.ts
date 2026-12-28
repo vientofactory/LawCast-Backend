@@ -1,19 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { CacheService } from '../cache/cache.service';
 import {
-  OllamaClientService,
-  type OllamaRuntimeMetrics,
-} from '../ollama/ollama-client.service';
+  AiSummaryService,
+  type AiSummaryRuntimeMetrics,
+} from '../ai-summary/ai-summary.service';
 
 @Injectable()
 export class HealthCheckService {
-  private ollamaMetricsCache: OllamaRuntimeMetrics | null = null;
+  private ollamaMetricsCache: AiSummaryRuntimeMetrics | null = null;
   private ollamaMetricsCacheAt: number | null = null;
   private readonly ollamaMetricsCacheTtlMs = 30000;
 
   constructor(
     private cacheService: CacheService,
-    private ollamaClientService: OllamaClientService,
+    private aiSummaryService: AiSummaryService,
   ) {}
 
   async getApiHealthPayload(params: { nodeEnv?: string }) {
@@ -74,7 +74,7 @@ export class HealthCheckService {
 
   async getOllamaMetrics(
     options: { forceHealthCheck?: boolean } = {},
-  ): Promise<OllamaRuntimeMetrics> {
+  ): Promise<AiSummaryRuntimeMetrics> {
     const now = Date.now();
     const force = options.forceHealthCheck ?? false;
     if (
@@ -85,7 +85,7 @@ export class HealthCheckService {
     ) {
       return this.ollamaMetricsCache;
     }
-    const metrics = await this.ollamaClientService.getMetrics(options);
+    const metrics = await this.aiSummaryService.getMetrics(options);
     this.ollamaMetricsCache = metrics;
     this.ollamaMetricsCacheAt = now;
     return metrics;

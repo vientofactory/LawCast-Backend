@@ -5,6 +5,7 @@ module.exports = createTransformer({
   babelrc: false,
   configFile: false,
   plugins: [
+    require.resolve('@babel/plugin-transform-export-namespace-from'),
     require.resolve('@babel/plugin-transform-modules-commonjs'),
     ({ types }) => ({
       visitor: {

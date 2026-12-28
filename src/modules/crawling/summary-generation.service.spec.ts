@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { SummaryGenerationService } from './summary-generation.service';
-import { OllamaClientService } from '../ollama/ollama-client.service';
+import { AiSummaryService } from '../ai-summary/ai-summary.service';
 import { NoticeArchiveService } from '../notice/notice-archive.service';
 import { CrawlingCoreService } from './crawling-core.service';
 import { type ITableData } from 'pal-crawl';
@@ -8,7 +8,7 @@ import { type CachedNotice } from '../../types/cache.types';
 
 describe('SummaryGenerationService', () => {
   let service: SummaryGenerationService;
-  let ollamaClientService: OllamaClientService;
+  let aiSummaryService: AiSummaryService;
   let crawlingCoreService: CrawlingCoreService;
   let noticeArchiveService: NoticeArchiveService;
 
@@ -39,7 +39,7 @@ describe('SummaryGenerationService', () => {
       providers: [
         SummaryGenerationService,
         {
-          provide: OllamaClientService,
+          provide: AiSummaryService,
           useValue: {
             isEnabled: jest.fn(),
             summarizeProposal: jest.fn(),
@@ -63,7 +63,7 @@ describe('SummaryGenerationService', () => {
     }).compile();
 
     service = module.get<SummaryGenerationService>(SummaryGenerationService);
-    ollamaClientService = module.get<OllamaClientService>(OllamaClientService);
+    aiSummaryService = module.get<AiSummaryService>(AiSummaryService);
     crawlingCoreService = module.get<CrawlingCoreService>(CrawlingCoreService);
     noticeArchiveService =
       module.get<NoticeArchiveService>(NoticeArchiveService);
@@ -71,6 +71,7 @@ describe('SummaryGenerationService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+    jest.restoreAllMocks();
   });
 
   it('should be defined', () => {
@@ -102,7 +103,7 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(ollamaClientService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
     });
 
     it('should return notices with archived summaries when available', async () => {
@@ -130,7 +131,7 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(ollamaClientService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
     });
 
     it('should generate a new summary when archive state is not_requested', async () => {
@@ -146,12 +147,12 @@ describe('SummaryGenerationService', () => {
         ],
       ]);
 
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '새로운 요약',
       );
 
@@ -163,7 +164,7 @@ describe('SummaryGenerationService', () => {
 
       expect(result[0].aiSummary).toBe('새로운 요약');
       expect(result[0].aiSummaryStatus).toBe('ready');
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalled();
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalled();
     });
 
     it('should retry unavailable archived summaries when option is enabled', async () => {
@@ -178,12 +179,12 @@ describe('SummaryGenerationService', () => {
         ],
       ]);
 
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '새로운 요약',
       );
 
@@ -201,19 +202,19 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
         'Test Title',
         'Test Proposal Reason',
       );
     });
 
     it('should generate new summaries when no cache or archive available', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '새로운 요약',
       );
 
@@ -226,7 +227,7 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
         'Test Title',
         'Test Proposal Reason',
       );
@@ -240,12 +241,12 @@ describe('SummaryGenerationService', () => {
 
     it('should process multiple notices with concurrency', async () => {
       const notices = [mockNotice, mockNoticeWithoutContentId];
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '요약',
       );
 
@@ -259,8 +260,97 @@ describe('SummaryGenerationService', () => {
   });
 
   describe('generateSummaryForNotice', () => {
+    it('preserves the existing outside-try chain lookup failure for notices without content ids', async () => {
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
+      const error = new Error('chain read failed');
+      (
+        noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
+      ).mockRejectedValue(error);
+      await expect(
+        service.generateSummaryForNotice(mockNoticeWithoutContentId),
+      ).rejects.toBe(error);
+      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
+    });
+
+    it('preserves the existing inside-try chain lookup failure for content-id notices', async () => {
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
+      (crawlingCoreService.getContent as jest.Mock).mockResolvedValue(null);
+      (
+        noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
+      ).mockRejectedValue(new Error('chain read failed'));
+      await expect(
+        service.generateSummaryForNotice(mockNotice),
+      ).resolves.toEqual({
+        aiSummary: null,
+        aiSummaryStatus: 'unavailable',
+      });
+      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['content-id', mockNotice, 'contentId=content-1'],
+      ['no-content-id', mockNoticeWithoutContentId, 'num=2'],
+    ] as const)(
+      'preserves summary truthiness and response log identity for %s',
+      async (_kind, notice, identity) => {
+        (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
+        (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
+          title: 'Live title',
+          proposalReason: '  live reason  ',
+        });
+        (
+          noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
+        ).mockResolvedValue('  chain reason  ');
+        const log = jest
+          .spyOn(service['logger'], 'log')
+          .mockImplementation(() => {});
+        for (const summary of [null, '', ' ', 'summary']) {
+          (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
+            summary,
+          );
+          await expect(
+            service.generateSummaryForNotice(notice, {
+              logOllamaActivity: true,
+              phase: 'refactor',
+              index: 0,
+              total: 2,
+            }),
+          ).resolves.toEqual({
+            aiSummary: summary,
+            aiSummaryStatus: summary ? 'ready' : 'unavailable',
+          });
+          expect(log).toHaveBeenLastCalledWith(
+            `[Ollama][refactor] Response summary 1/2 (${identity}, success=${!!summary})`,
+          );
+        }
+        expect(aiSummaryService.summarizeProposal).toHaveBeenLastCalledWith(
+          notice.contentId ? 'Live title' : notice.subject,
+          notice.contentId ? 'live reason' : 'chain reason',
+        );
+      },
+    );
+
+    it.each([mockNotice, mockNoticeWithoutContentId])(
+      'preserves unavailable status for inference rejection on notice $num',
+      async (notice) => {
+        (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
+        (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
+          proposalReason: 'reason',
+        });
+        (
+          noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
+        ).mockResolvedValue('reason');
+        (aiSummaryService.summarizeProposal as jest.Mock).mockRejectedValue(
+          'provider rejected',
+        );
+        await expect(service.generateSummaryForNotice(notice)).resolves.toEqual(
+          { aiSummary: null, aiSummaryStatus: 'unavailable' },
+        );
+      },
+    );
+
     it('should return not_requested when AI summary is disabled', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(false);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(false);
 
       const result = await service.generateSummaryForNotice(mockNotice);
 
@@ -272,7 +362,7 @@ describe('SummaryGenerationService', () => {
     });
 
     it('should return not_supported when notice has no contentId', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
 
       const result = await service.generateSummaryForNotice(
         mockNoticeWithoutContentId,
@@ -286,11 +376,11 @@ describe('SummaryGenerationService', () => {
     });
 
     it('should use the latest proposalReason from the change chain when archive snapshot is empty', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (
         noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
       ).mockResolvedValue('제네시스 이후 보정된 제안이유');
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '변경 체인 기반 요약',
       );
 
@@ -302,14 +392,14 @@ describe('SummaryGenerationService', () => {
         aiSummary: '변경 체인 기반 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
         '컨텐츠 ID 없는 입법예고',
         '제네시스 이후 보정된 제안이유',
       );
     });
 
     it('should return not_supported when content has no proposalReason', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: '',
@@ -325,11 +415,11 @@ describe('SummaryGenerationService', () => {
       expect(
         noticeArchiveService.getLatestProposalReasonForNotice,
       ).toHaveBeenCalledWith(mockNotice.num);
-      expect(ollamaClientService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
     });
 
     it('should summarize a contentId row from the change chain when the content payload has no proposalReason', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: '',
@@ -337,7 +427,7 @@ describe('SummaryGenerationService', () => {
       (
         noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
       ).mockResolvedValue('LIKMS 복구 제안이유');
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '체인 기반 요약',
       );
 
@@ -347,19 +437,19 @@ describe('SummaryGenerationService', () => {
         aiSummary: '체인 기반 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
         'Test Title',
         'LIKMS 복구 제안이유',
       );
     });
 
     it('should use a caller-resolved proposalReason for a contentId row before reading the change chain', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: '',
       });
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '회수 경로 요약',
       );
 
@@ -372,7 +462,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: '회수 경로 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
         'Test Title',
         '회수된 제안이유',
       );
@@ -382,12 +472,12 @@ describe('SummaryGenerationService', () => {
     });
 
     it('should fall back to the notice subject when the content payload is unavailable', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue(null);
       (
         noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
       ).mockResolvedValue('체인에서 회수한 제안이유');
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '제목 대체 요약',
       );
 
@@ -397,19 +487,19 @@ describe('SummaryGenerationService', () => {
         aiSummary: '제목 대체 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
         mockNotice.subject,
         '체인에서 회수한 제안이유',
       );
     });
 
     it('should return ready status when summary is generated successfully', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
         '성공적인 요약',
       );
 
@@ -419,7 +509,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: '성공적인 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(ollamaClientService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
         'Test Title',
         'Test Proposal Reason',
       );
@@ -430,7 +520,7 @@ describe('SummaryGenerationService', () => {
     });
 
     it('should return unavailable status when summary generation fails', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockRejectedValue(
         new Error('Content fetch failed'),
       );
@@ -444,14 +534,12 @@ describe('SummaryGenerationService', () => {
     });
 
     it('should return unavailable status when Ollama returns null', async () => {
-      (ollamaClientService.isEnabled as jest.Mock).mockReturnValue(true);
+      (aiSummaryService.isEnabled as jest.Mock).mockReturnValue(true);
       (crawlingCoreService.getContent as jest.Mock).mockResolvedValue({
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (ollamaClientService.summarizeProposal as jest.Mock).mockResolvedValue(
-        null,
-      );
+      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(null);
 
       const result = await service.generateSummaryForNotice(mockNotice);
 

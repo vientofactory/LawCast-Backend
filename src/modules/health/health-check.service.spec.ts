@@ -1,12 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HealthCheckService } from './health-check.service';
 import { CacheService } from '../cache/cache.service';
-import { OllamaClientService } from '../ollama/ollama-client.service';
+import { AiSummaryService } from '../ai-summary/ai-summary.service';
 
 describe('HealthCheckService', () => {
   let service: HealthCheckService;
   let cacheService: CacheService;
-  let ollamaClientService: OllamaClientService;
+  let aiSummaryService: AiSummaryService;
 
   const mockCacheInfo = {
     size: 10,
@@ -43,7 +43,7 @@ describe('HealthCheckService', () => {
           },
         },
         {
-          provide: OllamaClientService,
+          provide: AiSummaryService,
           useValue: {
             getMetrics: jest.fn(),
           },
@@ -53,7 +53,7 @@ describe('HealthCheckService', () => {
 
     service = module.get<HealthCheckService>(HealthCheckService);
     cacheService = module.get<CacheService>(CacheService);
-    ollamaClientService = module.get<OllamaClientService>(OllamaClientService);
+    aiSummaryService = module.get<AiSummaryService>(AiSummaryService);
   });
 
   afterEach(() => {
@@ -71,7 +71,7 @@ describe('HealthCheckService', () => {
     it('should return healthy status for development environment', async () => {
       (cacheService.isRedisConnected as jest.Mock).mockResolvedValue(true);
       (cacheService.getCacheInfo as jest.Mock).mockResolvedValue(mockCacheInfo);
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         mockOllamaMetrics,
       );
 
@@ -90,13 +90,13 @@ describe('HealthCheckService', () => {
       });
       expect(cacheService.isRedisConnected).toHaveBeenCalled();
       expect(cacheService.getCacheInfo).toHaveBeenCalled();
-      expect(ollamaClientService.getMetrics).toHaveBeenCalledWith({});
+      expect(aiSummaryService.getMetrics).toHaveBeenCalledWith({});
     });
 
     it('should return degraded status when Redis is disconnected', async () => {
       (cacheService.isRedisConnected as jest.Mock).mockResolvedValue(false);
       (cacheService.getCacheInfo as jest.Mock).mockResolvedValue(mockCacheInfo);
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         mockOllamaMetrics,
       );
 
@@ -116,7 +116,7 @@ describe('HealthCheckService', () => {
 
       (cacheService.isRedisConnected as jest.Mock).mockResolvedValue(true);
       (cacheService.getCacheInfo as jest.Mock).mockResolvedValue(mockCacheInfo);
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         unhealthyOllamaMetrics,
       );
 
@@ -136,7 +136,7 @@ describe('HealthCheckService', () => {
 
       (cacheService.isRedisConnected as jest.Mock).mockResolvedValue(true);
       (cacheService.getCacheInfo as jest.Mock).mockResolvedValue(mockCacheInfo);
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         misconfiguredOllamaMetrics,
       );
 
@@ -151,7 +151,7 @@ describe('HealthCheckService', () => {
     it('should return production format when nodeEnv is production', async () => {
       (cacheService.isRedisConnected as jest.Mock).mockResolvedValue(true);
       (cacheService.getCacheInfo as jest.Mock).mockResolvedValue(mockCacheInfo);
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         mockOllamaMetrics,
       );
 
@@ -174,7 +174,7 @@ describe('HealthCheckService', () => {
     it('should handle undefined nodeEnv as development', async () => {
       (cacheService.isRedisConnected as jest.Mock).mockResolvedValue(true);
       (cacheService.getCacheInfo as jest.Mock).mockResolvedValue(mockCacheInfo);
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         mockOllamaMetrics,
       );
 
@@ -261,7 +261,7 @@ describe('HealthCheckService', () => {
       const result = await service.getOllamaMetrics();
 
       expect(result).toBe(mockOllamaMetrics);
-      expect(ollamaClientService.getMetrics).not.toHaveBeenCalled();
+      expect(aiSummaryService.getMetrics).not.toHaveBeenCalled();
     });
 
     it('should fetch new metrics when cache is expired', async () => {
@@ -273,14 +273,12 @@ describe('HealthCheckService', () => {
         ...mockOllamaMetrics,
         usage: { totalRequests: 200 },
       };
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
-        newMetrics,
-      );
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(newMetrics);
 
       const result = await service.getOllamaMetrics();
 
       expect(result).toBe(newMetrics);
-      expect(ollamaClientService.getMetrics).toHaveBeenCalledWith({});
+      expect(aiSummaryService.getMetrics).toHaveBeenCalledWith({});
     });
 
     it('should fetch new metrics when forceHealthCheck is true', async () => {
@@ -292,31 +290,29 @@ describe('HealthCheckService', () => {
         ...mockOllamaMetrics,
         usage: { totalRequests: 200 },
       };
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
-        newMetrics,
-      );
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(newMetrics);
 
       const result = await service.getOllamaMetrics({ forceHealthCheck: true });
 
       expect(result).toBe(newMetrics);
-      expect(ollamaClientService.getMetrics).toHaveBeenCalledWith({
+      expect(aiSummaryService.getMetrics).toHaveBeenCalledWith({
         forceHealthCheck: true,
       });
     });
 
     it('should fetch metrics when no cache exists', async () => {
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         mockOllamaMetrics,
       );
 
       const result = await service.getOllamaMetrics();
 
       expect(result).toBe(mockOllamaMetrics);
-      expect(ollamaClientService.getMetrics).toHaveBeenCalledWith({});
+      expect(aiSummaryService.getMetrics).toHaveBeenCalledWith({});
     });
 
     it('should update cache after fetching new metrics', async () => {
-      (ollamaClientService.getMetrics as jest.Mock).mockResolvedValue(
+      (aiSummaryService.getMetrics as jest.Mock).mockResolvedValue(
         mockOllamaMetrics,
       );
 
