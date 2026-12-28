@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.23.4', '24.22.1']
+        node: ['22.23.4', '24.24.0']
     defaults:
       run:
         working-directory: backend
@@ -69,7 +69,7 @@ jobs:
           PUPPETEER_CACHE_DIR: ${{ runner.temp }}/puppeteer
         run: npm run test:ci:integration
       - name: Verify migration against real Redis
-        if: matrix.node == '24.22.1'
+        if: matrix.node == '24.24.0'
         env:
           REDIS_SERVER: ${{ github.workspace }}/backend/.github/scripts/ci-redis-server.sh
         run: npm run test:redis-migration

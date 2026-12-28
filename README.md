@@ -23,7 +23,7 @@ flowchart LR
 
 ## 설치와 실행
 
-Node.js는 [.node-version](.node-version)의 `24.22.1`을 권장합니다. 지원 범위는 [package.json](package.json)의 `engines`를 따릅니다. npm과 Redis가 필요하며 수집에는 Puppeteer가 실행할 Chromium과 운영체제 라이브러리가 필요합니다. Linux 컨테이너 구성은 [Dockerfile](Dockerfile)을 참고하세요.
+Node.js는 [.node-version](.node-version)의 `24.24.0`을 권장합니다. 지원 범위는 [package.json](package.json)의 `engines`를 따릅니다. npm과 Redis가 필요하며 수집에는 Puppeteer가 실행할 Chromium과 운영체제 라이브러리가 필요합니다. Linux 컨테이너 구성은 [Dockerfile](Dockerfile)을 참고하세요.
 
 아래 명령은 별도 안내가 없으면 `backend/`에서 실행합니다.
 
