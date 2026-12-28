@@ -1,3 +1,6 @@
+import { PalParser, NsmLmStsParser, LikmsNsmAdapter } from 'pal-crawl';
+import { withArchiveEvidence } from '../modules/notice/reason-evidence';
+import { captureHttpReason } from '../modules/crawling/proposal-reason-capture';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -559,6 +562,83 @@ describe('Diffchain API (e2e)', () => {
       comparableEventTotal: 3,
       comparableNoticeCount: 2,
     });
+  });
+
+  it('replays legacy, v2 and v3 in one chain and preserves unrelated changes under a layout edit', async () => {
+    const archive = moduleRef.get(NoticeArchiveService);
+    const num = 1893;
+    const notice = {
+      num,
+      subject: '시험 의안',
+      proposerCategory: '의원',
+      committee: '정무위원회',
+      link: 'https://example.test/1893',
+      contentId: 'PRC_1893',
+      attachments: { pdfFile: '', hwpFile: '' },
+    };
+    const original = process.env;
+    process.env = { ...original, PROPOSAL_REASON_CANON_VERSION: '2' };
+    // Reproduce the pre-versioned format which already included contentId.
+    const build = changeTrackingService.buildDiffEvent.bind(
+      changeTrackingService,
+    );
+    const spy = jest
+      .spyOn(changeTrackingService, 'buildDiffEvent')
+      .mockImplementationOnce((input) =>
+        build({
+          ...input,
+          canonVersion: 1,
+          trackedFields: getTrackedFieldsForCanonVersion(2),
+        }),
+      );
+    try {
+      await archive.upsertNoticeArchive(notice, { proposalReason: '초안' });
+      spy.mockRestore();
+      const body = '5년 이내';
+      const titled = '제안이유 및 주요내용\n' + body;
+      await archive.upsertNoticeArchive(notice, { proposalReason: titled });
+      const before = await changeTrackingService.getLastEventForNotice(num);
+      expect(before.canonVersion).toBe(2);
+      process.env.PROPOSAL_REASON_CANON_VERSION = '3';
+      await archive.upsertNoticeArchive(notice, { proposalReason: body });
+      await archive.appendLikmsProposalReasonRepair(num, body);
+      expect(
+        (await changeTrackingService.getLastEventForNotice(num)).eventHash,
+      ).toBe(before.eventHash);
+      const changed = { ...notice, committee: '법제사법위원회' };
+      await archive.upsertNoticeArchive(changed, { proposalReason: body });
+      const mixed = await changeTrackingService.getLastEventForNotice(num);
+      expect(mixed.canonVersion).toBe(3);
+      expect(mixed.eventHeight).toBe(before.eventHeight + 1);
+      const history =
+        await changeTrackingService.getCompleteNoticeChangeTimeline(num);
+      const fields = history
+        .find((row) => row.eventHeight === mixed.eventHeight)
+        .details.map((d) => d.fieldPath);
+      expect(fields).toContain('committee');
+      expect(fields).not.toContain('proposalReason');
+      expect(await archive.getLatestProposalReasonForNotice(num)).toBe(titled);
+      await archive.upsertNoticeArchive(changed, {
+        proposalReason: '10년 이내',
+      });
+      expect(await archive.getLatestProposalReasonForNotice(num)).toBe(
+        '10년 이내',
+      );
+      process.env.PROPOSAL_REASON_CANON_VERSION = '2';
+      const timeline =
+        await changeTrackingService.getCompleteNoticeChangeTimeline(num);
+      expect(
+        timeline
+          .sort((a, b) => a.eventHeight - b.eventHeight)
+          .map((e) => e.canonVersion),
+      ).toEqual([1, 2, 3, 3]);
+      expect(
+        (await auditFixture(changeTrackingService, 'daily')).failures,
+      ).toEqual([]);
+    } finally {
+      spy.mockRestore();
+      process.env = original;
+    }
   });
 
   // Kept last: it seeds an extra notice whose repair event would otherwise
@@ -1127,6 +1207,183 @@ describe('Diffchain API (e2e)', () => {
       noticeStateByNum,
     );
   }
+
+  it('replays PAL, NSM and LIKMS on one bill without losing a later substantive edit', async () => {
+    const archive = moduleRef.get(NoticeArchiveService);
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      PROPOSAL_REASON_CANON_VERSION: '3',
+      CRAWLING_REASON_CAPTURE_ENABLED: '1',
+      CRAWLING_REASON_DB: path.join(fixtureDirectory, 'cross.sqlite'),
+    });
+    const num = 1894;
+    const notice = {
+      num,
+      subject: '시험',
+      proposerCategory: '의원',
+      committee: '정무위원회',
+      link: 'https://example.test/1894',
+      contentId: 'PRC_1894',
+      attachments: { pdfFile: '', hwpFile: '' },
+    };
+    const collect = (
+      source: 'pal' | 'nsm' | 'likms',
+      years: number,
+      committee = notice.committee,
+    ) =>
+      withArchiveEvidence(num, async () => {
+        const body = '제안이유 및 주요내용<br> ' + years + '년 이내';
+        const html =
+          source === 'pal'
+            ? '<div class="card-wrap"><div class="item"><h4>제안이유 및 주요내용</h4><div class="desc">' +
+              body +
+              '</div></div></div>'
+            : source === 'nsm'
+              ? '<table><tr><th>발의정보</th><td>제1894호</td></tr><tr><th>제안이유</th><td><pre>' +
+                body +
+                '</pre></td></tr></table>'
+              : '<pre id="prntSummary">' + body + '</pre>';
+        const parsed =
+          source === 'pal'
+            ? new PalParser().parseContent(html)
+            : source === 'nsm'
+              ? new NsmLmStsParser().parseDetail(html)
+              : new LikmsNsmAdapter().parseDetail(html);
+        const data = await captureHttpReason(
+          source === 'pal' ? 'pal' : 'detail',
+          String(num),
+          Promise.resolve({
+            data: { proposalReason: parsed.proposalReason },
+            sources: [
+              {
+                source,
+                kind: source === 'likms' ? 'fragment' : 'document',
+                role: source === 'likms' ? 'bill-info' : 'detail',
+                fetchedAt: new Date().toISOString(),
+                providesProposalReason: true,
+                availability: 'complete',
+                html,
+                parserInput: html,
+                bodyBytes: Buffer.from(html),
+                decodedCharset: 'utf-8',
+              },
+            ],
+          }),
+        );
+        expect(data.proposalReason).toContain(years + '년 이내');
+        await archive.upsertNoticeArchive({ ...notice, committee }, data);
+      });
+    try {
+      await collect('pal', 5);
+      const first = await changeTrackingService.getLastEventForNotice(num);
+      expect(await archive.getLatestProposalReasonForNotice(num)).toBe(
+        '제안이유 및 주요내용 5년 이내',
+      );
+      await collect('nsm', 5);
+      await collect('likms', 5);
+      expect(
+        (await changeTrackingService.getLastEventForNotice(num)).eventHash,
+      ).toBe(first.eventHash);
+      await collect('likms', 5, '법제사법위원회');
+      await collect('likms', 5, '법제사법위원회');
+      expect(
+        (await changeTrackingService.getLastEventForNotice(num)).eventHeight,
+      ).toBe(first.eventHeight + 1);
+      expect(await archive.getLatestProposalReasonForNotice(num)).toBe(
+        '제안이유 및 주요내용 5년 이내',
+      );
+      await collect('likms', 10, '법제사법위원회');
+      expect(
+        (await changeTrackingService.getLastEventForNotice(num)).eventHeight,
+      ).toBe(first.eventHeight + 2);
+      expect(await archive.getLatestProposalReasonForNotice(num)).toBe(
+        '10년 이내',
+      );
+      await collect('pal', 10, '법제사법위원회');
+      expect(
+        (await changeTrackingService.getLastEventForNotice(num)).eventHeight,
+      ).toBe(first.eventHeight + 2);
+      expect(
+        (await auditFixture(changeTrackingService, 'daily')).failures,
+      ).toEqual([]);
+    } finally {
+      env.restore();
+    }
+  });
+
+  it('binds a captured layout to the actual revision without changing the chain on replay', async () => {
+    const archive = moduleRef.get(NoticeArchiveService);
+    const original = process.env;
+    process.env = {
+      ...original,
+      CRAWLING_REASON_CAPTURE_ENABLED: '1',
+      CRAWLING_REASON_DB: path.join(fixtureDirectory, 'reasons.sqlite'),
+      REASON_LAYOUT_ENABLED: 'true',
+    };
+    const num = 1892;
+    const notice = {
+      num,
+      subject: '테스트',
+      proposerCategory: '의원',
+      committee: '정무위원회',
+      link: 'https://example.test',
+      contentId: 'PRC_X',
+      attachments: { pdfFile: '', hwpFile: '' },
+    };
+    const html =
+      '<div class="card-wrap"><div class="item"><h4>제안이유 및 주요내용</h4><div class="desc">A<br> B</div></div></div>';
+    const collect = () =>
+      withArchiveEvidence(num, async () => {
+        const data = await captureHttpReason(
+          'pal',
+          'PRC_X',
+          Promise.resolve({
+            data: { proposalReason: 'A B' },
+            sources: [
+              {
+                source: 'pal',
+                kind: 'document',
+                role: 'detail',
+                fetchedAt: new Date().toISOString(),
+                providesProposalReason: true,
+                availability: 'complete',
+                html,
+                parserInput: html,
+                bodyBytes: Buffer.from(html),
+                decodedCharset: 'utf-8',
+              },
+            ],
+          }),
+        );
+        await archive.upsertNoticeArchive(notice, data);
+      });
+    try {
+      await collect();
+      const first = await changeTrackingService.getLastEventForNotice(num);
+      await collect();
+      expect(
+        (await changeTrackingService.getLastEventForNotice(num)).eventHash,
+      ).toBe(first.eventHash);
+      const current = await archive.getArchivedNoticeDetailWithRevision(num);
+      expect(current.detail.originalContent).toMatchObject({
+        proposalReason: 'A B',
+        proposalReasonLayout: 'A\n B',
+      });
+      await archive.upsertNoticeArchive(notice, { proposalReason: 'A C' });
+      const latest = await archive.getArchivedNoticeDetailWithRevision(num);
+      expect(latest.detail.originalContent.proposalReason).toBe('A C');
+      expect(
+        latest.detail.originalContent.proposalReasonLayout,
+      ).toBeUndefined();
+      const old = await archive.getArchivedNoticeDetailWithRevision(
+        num,
+        String(first.eventHeight),
+      );
+      expect(old.detail.originalContent.proposalReasonLayout).toBe('A\n B');
+    } finally {
+      process.env = original;
+    }
+  });
 
   function createArchiveNotice(params: {
     noticeNum: number;

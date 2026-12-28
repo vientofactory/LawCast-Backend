@@ -40,6 +40,12 @@ const NSM_SOURCE_ENV_KEY = 'CRAWLING_NSM_SOURCE';
 const ENABLED_VALUES = new Set(['1', 'true', 'yes', 'on']);
 const DISABLED_VALUES = new Set(['0', 'false', 'no', 'off']);
 
+export function isReasonCaptureEnabled(): boolean {
+  return ENABLED_VALUES.has(
+    process.env.CRAWLING_REASON_CAPTURE_ENABLED?.trim().toLowerCase() ?? '',
+  );
+}
+
 /** Snapshot of which crawler sources are currently enabled. */
 export interface CrawlerActivationState {
   pal: boolean;

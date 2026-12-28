@@ -1,5 +1,6 @@
 import {
   canonicalizeProposalReason,
+  sameProposalReason,
   canonicalizeProposalReasonForComparison,
 } from './proposal-reason.utils';
 
@@ -29,5 +30,35 @@ describe('canonicalizeProposalReason', () => {
     expect(
       canonicalizeProposalReasonForComparison('첫 줄 둘째 줄 셋째 줄'),
     ).toBe('첫 줄 둘째 줄 셋째 줄');
+  });
+});
+
+describe('versioned proposal reason equality', () => {
+  const title = '제안이유 및 주요내용';
+  it.each([
+    [title + '\nA B', 'A\nB'],
+    ['A B', title + '\r\n\r\n A B'],
+  ])('ignores only a standalone heading in v3, case %#', (a, b) => {
+    expect(sameProposalReason(a, b, 2)).toBe(false);
+    expect(sameProposalReason(a, b, 3)).toBe(true);
+    expect(sameProposalReason(b, a, 3)).toBe(true);
+  });
+  it.each([
+    [title + ' A', 'A'],
+    [title, ''],
+    [title + '\n' + title + '\nA', title + '\nA'],
+    ['AB', 'A\nB'],
+    ['A ' + title + ' B', 'A B'],
+    ['5년', '10년'],
+    ['제7조', '제8조'],
+    ['허용한다', '허용하지 않는다'],
+    ['A.', 'A. B.'],
+    ['A\nB', 'A'],
+    [title + '\n5년', '10년'],
+    [title + '은 본문', '본문'],
+    ['A B', 'A C'],
+  ])('keeps uncertain or substantive changes, case %#', (a, b) => {
+    expect(sameProposalReason(a, b, 3)).toBe(false);
+    expect(sameProposalReason(b, a, 3)).toBe(false);
   });
 });

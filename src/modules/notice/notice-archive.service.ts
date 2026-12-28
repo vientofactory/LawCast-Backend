@@ -1,3 +1,10 @@
+import {
+  comparisonSnapshot,
+  matchesCapturedReason,
+  rememberEvidenceHead,
+  bindEvidence,
+  evidenceLayout,
+} from './reason-evidence';
 import { NoticeArchiveArtifactCandidateReader } from './notice-archive-artifact-candidate.reader';
 import { NoticeArchiveReader } from './notice-archive.reader';
 import { setTimeout as yieldAfterMetadataWrite } from 'node:timers/promises';
@@ -70,7 +77,7 @@ import {
 import { isNsmCrawlerEnabled } from '../../utils/crawler-activation.utils';
 import {
   canonicalizeProposalReason,
-  canonicalizeProposalReasonForComparison,
+  reasonWriteVersion,
 } from '../../utils/proposal-reason.utils';
 import {
   recoverCompetentAuthorityName,
@@ -142,6 +149,7 @@ export interface ArchiveDetailResult {
     contentId: string;
     title: string;
     proposalReason: string;
+    proposalReasonLayout?: string;
     billNumber: string | null;
     proposer: string | null;
     proposalDate: string | null;
@@ -1880,11 +1888,47 @@ export class NoticeArchiveService {
     revRaw?: string,
     options?: { includeTimeline?: boolean },
   ): ReturnType<NoticeArchiveReader['getArchivedNoticeDetailWithRevision']> {
-    return this.archiveReader.getArchivedNoticeDetailWithRevision(
+    const result = await this.archiveReader.getArchivedNoticeDetailWithRevision(
       noticeNum,
       revRaw,
       options,
     );
+    const file = process.env.CRAWLING_REASON_DB;
+    const rev = result.revision.resolvedRev;
+    const content = result.detail.originalContent;
+    if (
+      file &&
+      process.env.REASON_LAYOUT_ENABLED === 'true' &&
+      rev &&
+      content?.proposalReason
+    ) {
+      try {
+        const [event] = await this.archiveRepository.query(
+          'SELECT event_hash FROM notice_change_events WHERE notice_num=? AND event_height=?',
+          [noticeNum, rev],
+        );
+        if (event) {
+          const layout = evidenceLayout(
+            file,
+            noticeNum,
+            content.proposalReason,
+            { eventHeight: rev, eventHash: event.event_hash },
+            result.revision.isHistorical,
+          );
+          if (layout)
+            return {
+              ...result,
+              detail: {
+                ...result.detail,
+                originalContent: { ...content, proposalReasonLayout: layout },
+              },
+            };
+        }
+      } catch {
+        this.logger.warn('Reason layout unavailable; using archived text');
+      }
+    }
+    return result;
   }
 
   async buildArchiveExportFile(
@@ -2493,9 +2537,14 @@ export class NoticeArchiveService {
         ? beforeSnapshot.proposalReason
         : null;
     if (
-      canonicalizeProposalReasonForComparison(baselineProposalReason) ===
-      canonicalizeProposalReasonForComparison(resolvedProposalReason)
+      matchesCapturedReason(
+        noticeNum,
+        baselineProposalReason,
+        resolvedProposalReason,
+        reasonWriteVersion(),
+      )
     ) {
+      bindEvidence(noticeNum, baselineProposalReason);
       return;
     }
 
@@ -2647,25 +2696,33 @@ export class NoticeArchiveService {
       const afterSnapshot = this.buildTrackedSnapshot(afterRow);
       if (!afterSnapshot) return;
 
+      const version = reasonWriteVersion();
       const canonicalBeforeSnapshot = canonicalizeChangeSnapshotForSource(
         source,
-        2,
+        version,
         beforeSnapshot,
       );
       const canonicalAfterSnapshot = canonicalizeChangeSnapshotForSource(
         source,
-        2,
+        version,
         afterSnapshot,
       );
 
       const built = this.changeTrackingService.buildDiffEvent({
         noticeNum,
+        canonVersion: version,
         beforeSnapshot: canonicalBeforeSnapshot,
-        afterSnapshot: canonicalAfterSnapshot ?? afterSnapshot,
+        afterSnapshot: comparisonSnapshot(
+          noticeNum,
+          canonicalBeforeSnapshot,
+          canonicalAfterSnapshot ?? afterSnapshot,
+          version,
+        ),
         source,
       });
 
       if (!built.shouldAppend) {
+        bindEvidence(noticeNum, beforeSnapshot?.proposalReason);
         return;
       }
 
@@ -2690,6 +2747,11 @@ export class NoticeArchiveService {
           })),
         });
 
+      bindEvidence(
+        noticeNum,
+        built.diff.normalizedAfter?.proposalReason,
+        event,
+      );
       await this.resetSummaryStateForProposalReasonChange(
         noticeNum,
         built.eventType,
@@ -2895,6 +2957,7 @@ export class NoticeArchiveService {
     noticeNum: number,
     beforeRow: TrackedArchiveRow | null,
   ): Promise<Record<string, unknown> | null> {
+    rememberEvidenceHead(noticeNum);
     const baseSnapshot = this.buildTrackedSnapshot(beforeRow);
 
     if (!this.changeTrackingService || !baseSnapshot) {
@@ -2916,11 +2979,14 @@ export class NoticeArchiveService {
         (left, right) => left.eventHeight - right.eventHeight,
       );
 
+      let reasonOrigin: (typeof eventsAsc)[number] | undefined;
       for (const event of eventsAsc) {
         for (const detail of event.details) {
           latestByField.set(detail.fieldPath, detail.afterValue);
+          if (detail.fieldPath === 'proposalReason') reasonOrigin = event;
         }
       }
+      rememberEvidenceHead(noticeNum, eventsAsc.at(-1), reasonOrigin);
 
       const merged = { ...baseSnapshot };
       for (const fieldPath of DEFAULT_TRACKED_FIELDS) {
@@ -2954,16 +3020,24 @@ export class NoticeArchiveService {
       return;
     }
 
+    const version = reasonWriteVersion();
     const built = this.changeTrackingService.buildDiffEvent({
       noticeNum: input.noticeNum,
+      canonVersion: version,
       beforeSnapshot: input.beforeSnapshot,
-      afterSnapshot: input.afterSnapshot,
+      afterSnapshot: comparisonSnapshot(
+        input.noticeNum,
+        input.beforeSnapshot,
+        input.afterSnapshot,
+        version,
+      ),
       source: input.source,
       detectedAt: new Date(),
       preferredEventType: input.eventType,
     });
 
     if (!built.shouldAppend) {
+      bindEvidence(input.noticeNum, input.beforeSnapshot?.proposalReason);
       return;
     }
 
@@ -2989,6 +3063,11 @@ export class NoticeArchiveService {
       },
     );
 
+    bindEvidence(
+      input.noticeNum,
+      built.diff.normalizedAfter?.proposalReason,
+      event,
+    );
     await this.resetSummaryStateForProposalReasonChange(
       input.noticeNum,
       built.eventType,

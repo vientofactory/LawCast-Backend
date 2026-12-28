@@ -69,7 +69,7 @@
     "keyv": "^6.2.0",
     "node-cache": "^5.1.2",
     "notion-to-md": "^3.1.12",
-    "pal-crawl": "^2.3.7",
+    "pal-crawl": "^2.4.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sharp": "^0.35.6",

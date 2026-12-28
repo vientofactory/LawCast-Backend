@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { type ChangeDetailType } from './notice-change-detail.entity';
 import {
   canonicalizeProposalReason,
-  canonicalizeProposalReasonForComparison,
+  sameProposalReason,
 } from '../../utils/proposal-reason.utils';
 import { type NoticeChangeSource } from './notice-change-source.enum';
 
@@ -304,11 +304,23 @@ export function computeDiff(
 
     const valuesMatch =
       canonVersion >= 2 && fieldPath === 'proposalReason'
-        ? canonicalizeProposalReasonForComparison(beforeValue) ===
-          canonicalizeProposalReasonForComparison(afterValue)
+        ? sameProposalReason(beforeValue, afterValue, canonVersion)
         : beforeValue === afterValue;
 
     if (valuesMatch) {
+      // Audit reconstructs the after-state from emitted details. An ignored
+      // layout must not leak into the hash when another field changes.
+      if (
+        canonVersion === 3 &&
+        fieldPath === 'proposalReason' &&
+        normalizedBefore
+      ) {
+        if (Object.hasOwn(normalizedBefore, fieldPath)) {
+          normalizedAfter[fieldPath] = normalizedBefore[fieldPath];
+        } else {
+          delete normalizedAfter[fieldPath];
+        }
+      }
       continue;
     }
 

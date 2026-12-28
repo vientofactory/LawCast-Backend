@@ -9,7 +9,7 @@ import {
   type IContentData,
   type INsmBillDetail,
   type INsmBillItem,
-  type INsmDetailCrawler,
+  type NsmDetailSourceCrawler,
   type INsmListCrawler,
   type ISearchQuery,
   type ISearchResult,
@@ -19,6 +19,7 @@ import {
   type LikmsStateCrawlerConfig,
   type PalCrawlConfig,
 } from 'pal-crawl';
+import type { HTTPResponse } from 'puppeteer';
 import { URL } from 'node:url';
 import sharp from 'sharp';
 import { APP_CONSTANTS } from '../../config/app.config';
@@ -35,6 +36,7 @@ import {
   isLikmsNsmSourceEnabled,
   isNsmCrawlerEnabled,
   isPalCrawlerEnabled,
+  isReasonCaptureEnabled,
 } from '../../utils/crawler-activation.utils';
 import { BrowserLeaseManagerService } from './browser-lease-manager.service';
 import { recoverCompetentAuthorityName } from './utils/competent-authority-autocomplete.utils';
@@ -46,6 +48,10 @@ import {
   isWaitingroomHtml,
 } from './utils/waitingroom-bypass';
 import { isNsmPortalErrorPageHtml } from './utils/nsm-portal-error-page.util';
+import {
+  captureHttpReason,
+  captureBrowserReason,
+} from './proposal-reason-capture';
 import { AI_SUMMARY_STATUS } from './utils/ai-summary-status.utils';
 
 /**
@@ -119,7 +125,7 @@ type NsmPendingListCrawler = {
  * working against the same `INsmBillItem`/`INsmSearchResult` shapes.
  */
 type NsmCrawlerClient = INsmListCrawler &
-  INsmDetailCrawler &
+  NsmDetailSourceCrawler &
   NsmPendingListCrawler;
 
 /** JPEG quality levels tried in order when the full-page capture is too large. */
@@ -265,6 +271,38 @@ export function isSnapshotSourcePageUrl(
   }
 }
 
+// Some portal error shells return HTTP 200. This is not proof of deletion.
+function rejectNsmErrorShell(
+  html: string,
+  detail: INsmBillDetail | null,
+): void {
+  if (
+    !detail?.proposalReason &&
+    !detail?.billNo &&
+    /\b404\b[\s\S]{0,100}not found/i.test(html)
+  ) {
+    throw new Error('NSM browser returned an error page without bill detail');
+  }
+}
+
+// Keep the browser body separate from the DOM and from pre-decode HTTP evidence.
+// A stale waiting-room response or a redirect must not be attached to this bill.
+async function nsmBrowserBody(
+  response: HTTPResponse | null,
+  expected: string,
+  current: string,
+): Promise<Buffer | undefined> {
+  if (!response || current !== expected) return undefined;
+  try {
+    if (response.status() !== 200 || response.url() !== expected)
+      return undefined;
+    const bytes = await response.content();
+    return bytes.length ? Buffer.from(bytes) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 @Injectable()
 export class CrawlingCoreService {
   private readonly logger = LoggerUtils.getContextLogger(
@@ -346,8 +384,10 @@ export class CrawlingCoreService {
    * backfills proposal reasons through its own retry paths, and per-item
    * hydration would add two requests per bill to every bulk list scan.
    */
-  private createNsmClient(): NsmCrawlerClient {
-    if (isLikmsNsmSourceEnabled()) {
+  private createNsmClient(
+    useLikms = isLikmsNsmSourceEnabled(),
+  ): NsmCrawlerClient {
+    if (useLikms) {
       const clientConfig = this.buildClientConfig();
       const likmsConfig: LikmsStateCrawlerConfig = {
         userAgent: clientConfig.userAgent,
@@ -744,7 +784,14 @@ export class CrawlingCoreService {
    * @returns A promise that resolves to the detailed content data of the notice.
    */
   async getContent(contentId: string): Promise<IContentData> {
-    return this.createClient().getContent(contentId);
+    const client = this.createClient();
+    return isReasonCaptureEnabled()
+      ? captureHttpReason(
+          'pal',
+          contentId,
+          client.getContentWithSource(contentId),
+        )
+      : client.getContent(contentId);
   }
 
   /**
@@ -775,7 +822,13 @@ export class CrawlingCoreService {
       customHeaders,
     });
 
-    return client.getProposalReason(normalized);
+    return isReasonCaptureEnabled()
+      ? captureHttpReason(
+          'likms-retry',
+          normalized,
+          client.getProposalReasonWithSource(normalized),
+        )
+      : client.getProposalReason(normalized);
   }
 
   /**
@@ -790,7 +843,14 @@ export class CrawlingCoreService {
    * Get the detailed content of a completed notice by its content ID.
    */
   async getDoneContent(contentId: string): Promise<IContentData> {
-    return this.createClient().getDoneContent(contentId);
+    const client = this.createClient();
+    return isReasonCaptureEnabled()
+      ? captureHttpReason(
+          'pal-done',
+          contentId,
+          client.getDoneContentWithSource(contentId),
+        )
+      : client.getDoneContent(contentId);
   }
 
   /**
@@ -870,10 +930,9 @@ export class CrawlingCoreService {
   }
 
   /**
-   * Fetches all pages of active NSM bills from the National Assembly
-   * public-participation portal (opinion.lawmaking.go.kr) via NsmLmSts.
+   * Fetches active bills from the configured list source.
    *
-   * A Waitingroom 307 switches to the browser at the next undelivered page.
+   * Only native NSM resumes a 307 in the browser at the next undelivered page.
    * The original maxPages budget applies across both transports.
    */
   async *getAllNsmPages(
@@ -883,7 +942,7 @@ export class CrawlingCoreService {
     yield* this.readNsmListPages(query, options, 'all');
   }
 
-  /** Streams one HTTP list scan and switches once to the browser on a 307. */
+  /** Keep LIKMS failures on the normal list error path, including redirects. */
   private async *readNsmListPages(
     query: Omit<INsmSearchQuery, 'pageIndex'> | undefined,
     options: IBulkOptions | undefined,
@@ -903,9 +962,11 @@ export class CrawlingCoreService {
     // Preserve the historical negative-retry setting, which disables list scans.
     if (!(maxRetries >= 0)) return;
 
+    // Pin the source across yields: the list browser only supports the NSM portal.
+    const useLikms = isLikmsNsmSourceEnabled();
     let currentPage = 0;
     try {
-      const client = this.createNsmClient();
+      const client = this.createNsmClient(useLikms);
       const pages = pending
         ? client.getAllPendingPages(query, options)
         : client.getAllPages(query, options);
@@ -914,7 +975,7 @@ export class CrawlingCoreService {
         yield page;
       }
     } catch (error) {
-      if (!isWaitingroomRedirectError(error)) {
+      if (useLikms || !isWaitingroomRedirectError(error)) {
         throw new NsmCrawlContextError(
           error instanceof Error ? error.message : String(error),
           {
@@ -1103,6 +1164,13 @@ export class CrawlingCoreService {
     // above returns null.
   }
 
+  private readDetail(billNo: string): Promise<INsmBillDetail> {
+    const client = this.createNsmClient();
+    return isReasonCaptureEnabled()
+      ? captureHttpReason('detail', billNo, client.getDetailWithSource(billNo))
+      : client.getDetail(billNo);
+  }
+
   /**
    * Fetches the full detail of a single bill from the legislation-status site
    * (NsmLmSts).
@@ -1114,7 +1182,7 @@ export class CrawlingCoreService {
   async getNsmDetail(billNo: string): Promise<INsmBillDetail> {
     try {
       return await this.withWaitingroomRetry(
-        () => this.createNsmClient().getDetail(billNo),
+        () => this.readDetail(billNo),
         `NSM detail bill ${billNo}`,
       );
     } catch (error) {
@@ -1147,7 +1215,8 @@ export class CrawlingCoreService {
       throw new Error(`likms has no detail page for bill ${normalized}`);
     }
     const detailUrl = target.url;
-    const parser = new NsmLmStsParser();
+    const parser =
+      target.source === 'likms' ? new LikmsNsmAdapter() : new NsmLmStsParser();
 
     const session = new NsmLmSts(this.buildClientConfig());
 
@@ -1160,10 +1229,43 @@ export class CrawlingCoreService {
         const page = await browser.newPage();
 
         try {
-          const { html } = await fetchPageHtmlViaBrowser(page, detailUrl, {
-            tag: `bill ${normalized}`,
-          });
-          return parser.parseDetail(html);
+          const options = { tag: `bill ${normalized}` };
+          let html: string;
+          let response: HTTPResponse | null = null;
+          if (target.source === 'likms') {
+            await navigateWithWaitingroomBypass(page, detailUrl, options);
+            // Match the full capture: the bill-info panel is filled by AJAX.
+            await page
+              .waitForNetworkIdle({ idleTime: 500, timeout: 15000 })
+              .catch(() => undefined);
+            if (!isSnapshotSourcePageUrl(page.url(), 'likms')) {
+              throw new Error('Unexpected LIKMS fallback destination');
+            }
+            html = await page.content();
+          } else {
+            ({ html, response } = await fetchPageHtmlViaBrowser(
+              page,
+              detailUrl,
+              options,
+            ));
+          }
+          const detail = parser.parseDetail(html);
+          if (isReasonCaptureEnabled()) {
+            captureBrowserReason(
+              normalized,
+              {
+                kind: 'rendered-dom',
+                source: target.source,
+                parserInput: html,
+              },
+              detail.proposalReason,
+              response
+                ? await nsmBrowserBody(response, detailUrl, page.url())
+                : undefined,
+            );
+          }
+          if (target.source === 'nsm') rejectNsmErrorShell(html, detail);
+          return detail;
         } finally {
           await page.close();
         }
@@ -1173,15 +1275,14 @@ export class CrawlingCoreService {
 
   /**
    * Async generator that yields every page of pending ("proposed" status)
-   * bills from the National Assembly public-participation portal
-   * (opinion.lawmaking.go.kr) via NsmLmSts.
+   * bills from the configured list source.
    *
    * Pending bills are those proposed in the National Assembly but not yet
    * referred to a standing committee. Streaming them here lets the system
    * detect new legislation well before the formal legislative-notice process
    * ("입법예고") begins.
    *
-   * Uses the same one-time browser fallback as getAllNsmPages.
+   * Uses the same source-specific fallback policy as getAllNsmPages.
    *
    * @param query Optional NsmLmSts search filters (pageIndex is managed internally).
    * @param options Bulk-fetch options (delayMs, concurrency, maxPages).
@@ -1252,7 +1353,7 @@ export class CrawlingCoreService {
 
     // No Waitingroom and no NSM deletion heuristic here: those belong to the
     // NSM portal, and its HTML vocabulary does not describe likms pages.
-    const detail = await this.createNsmClient().getDetail(billNo);
+    const detail = await this.readDetail(billNo);
 
     const session = new NsmLmSts({
       ...this.buildClientConfig(),
@@ -1506,6 +1607,17 @@ export class CrawlingCoreService {
               }`,
             );
           }
+
+          if (isReasonCaptureEnabled()) {
+            captureBrowserReason(
+              normalized,
+              { kind: 'rendered-dom', source: 'nsm', parserInput: html },
+              detail?.proposalReason,
+              await nsmBrowserBody(response, detailUrl, responseUrl),
+            );
+          }
+
+          rejectNsmErrorShell(html, detail);
 
           // Take screenshot in the same session.
           let screenshot: Buffer | null = null;
