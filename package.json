@@ -117,7 +117,7 @@
     "minimatch": "^11.0.10",
     "deepmerge": "$deepmerge",
     "satori": "0.33.5",
-    "harfbuzzjs": "0.10.0",
+    "harfbuzzjs": "0.10.3",
     "@resvg/resvg-wasm": "2.6.2",
     "fflate@<0.7.5": "^0.7.5",
     "cheerio": {
