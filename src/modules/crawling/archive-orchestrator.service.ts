@@ -1,7 +1,7 @@
 import {
   matchesCapturedReason,
-  withArchiveEvidence,
-} from '../notice/reason-evidence';
+  withArchiveReason,
+} from './proposal-reason-capture';
 import { Injectable, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { type INsmBillItem } from 'pal-crawl';
 import { APP_CONSTANTS } from '../../config/app.config';
@@ -332,7 +332,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
         }
 
         const billNo = nsmTargets[idx].num.toString();
-        await withArchiveEvidence(nsmTargets[idx].num, async () => {
+        await withArchiveReason(nsmTargets[idx].num, async () => {
           try {
             const full =
               await this.crawlingCoreService.captureNsmDetailFull(billNo);
@@ -489,7 +489,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
 
         const chunkResults = await Promise.all(
           chunk.map((notice) =>
-            withArchiveEvidence(notice.num, async () => {
+            withArchiveReason(notice.num, async () => {
               // Outer guard: any unexpected throw must not reject the whole Promise.all chunk
               try {
                 let proposalReason = '';
@@ -966,7 +966,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
             return null;
           }
         };
-        const result = await withArchiveEvidence(notice.num, collect);
+        const result = await withArchiveReason(notice.num, collect);
 
         this.finishNsmDetailCrawlItem(result !== null);
 
@@ -1036,7 +1036,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
     billNo: string,
     contentId?: string | null,
   ): Promise<string | null> {
-    return withArchiveEvidence(num, () =>
+    return withArchiveReason(num, () =>
       this.recoverReason(num, billNo, contentId),
     );
   }

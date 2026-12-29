@@ -50,3 +50,9 @@ export function sameProposalReason(
     canonicalizeProposalReasonForComparison(standaloneBody(right)) === a
   );
 }
+
+export function nonemptyReason(
+  value: string | null | undefined,
+): string | null {
+  return canonicalizeProposalReason(value) ? value : null;
+}

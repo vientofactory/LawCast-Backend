@@ -12,6 +12,10 @@ import {
   captureBrowserReason,
   captureHttpReason,
   withReasonObserver,
+  withArchiveReason,
+  resolveArchiveReason,
+  rememberReasonOrigin,
+  matchesCapturedReason,
   type ReasonObservation,
 } from './proposal-reason-capture';
 
@@ -56,7 +60,7 @@ beforeEach(() => {
   process.env = {
     ...originalEnv,
     CRAWLING_NSM_SOURCE: 'nsm',
-    CRAWLING_REASON_CAPTURE_ENABLED: 'true',
+    PROPOSAL_REASON_CANON_VERSION: '3',
   };
   replies = [];
   observed = [];
@@ -140,12 +144,12 @@ it.each(routes)(
     if (name.startsWith('LIKMS')) process.env.CRAWLING_NSM_SOURCE = 'likms';
     const buffers = pages.map((value) => Buffer.from(value));
     replies = [...buffers, ...buffers].map((value) => ({ body: value }));
-    delete process.env.CRAWLING_REASON_CAPTURE_ENABLED;
+    delete process.env.PROPOSAL_REASON_CANON_VERSION;
     const before = await withReasonObserver<unknown>(record, run);
     expect(observed).toHaveLength(0);
     const requests = calls.splice(0);
     expect(requests).toHaveLength(pages.length);
-    process.env.CRAWLING_REASON_CAPTURE_ENABLED = 'true';
+    process.env.PROPOSAL_REASON_CANON_VERSION = '3';
     const after = await withReasonObserver<unknown>(record, run);
     expect(after).toStrictEqual(before);
     const returned =
@@ -331,13 +335,14 @@ it.each([
   ['AB', 'A\nB'],
 ])('retains substantive or previously tracked edits: case %#', (a, b) => {
   expect(event(a, b).shouldAppend).toBe(true);
+  expect(event(a, b, 3).shouldAppend).toBe(true);
 });
 
 it('retains the same retry order after a transient 503', async () => {
   jest.useFakeTimers();
   const attempts: string[][] = [];
   for (const enabled of ['false', 'true']) {
-    process.env.CRAWLING_REASON_CAPTURE_ENABLED = enabled;
+    process.env.PROPOSAL_REASON_CANON_VERSION = enabled === 'true' ? '3' : '2';
     replies = [
       { body: Buffer.alloc(0), status: 503 },
       { body: Buffer.from(pal('ok')) },
@@ -382,7 +387,7 @@ it('reuses the NSM browser fallback input after the same 307 retry budget', asyn
     manager as unknown as BrowserLeaseManagerService,
   );
   for (const enabled of ['false', 'true']) {
-    process.env.CRAWLING_REASON_CAPTURE_ENABLED = enabled;
+    process.env.PROPOSAL_REASON_CANON_VERSION = enabled === 'true' ? '3' : '2';
     const result = withReasonObserver(record, () => core.getNsmDetail('123'));
     await jest.runAllTimersAsync();
     expect((await result).proposalReason).toBe('A\nB');
@@ -445,7 +450,7 @@ it('parses the settled LIKMS panel rather than applying NSM selectors after a 30
 });
 
 it.each(['ok', 'stale', 'unavailable', 'error-shell'])(
-  'keeps NSM browser bytes distinct from the parser input: %s',
+  'archives only the browser parser input without reading a response body: %s',
   async (mode) => {
     const url =
       'https://opinion.lawmaking.go.kr/gcom/nsmLmSts/out/123/detailRP';
@@ -494,11 +499,60 @@ it.each(['ok', 'stale', 'unavailable', 'error-shell'])(
       expect(observed[0].section.rawHtml).toBeNull();
     }
     expect(page.content).toHaveBeenCalledTimes(1);
-    expect(content).toHaveBeenCalledTimes(mode === 'stale' ? 0 : 1);
-    expect(observed[0].browserResponseBytes).toEqual(
-      mode === 'ok' || mode === 'error-shell' ? bytes : undefined,
-    );
+    expect(content).not.toHaveBeenCalled();
     expect(observed[0].sources).toEqual([]);
     expect(observed[0].dom.parserInput).toBe(html);
   },
 );
+
+it('hashes exact v3 text and retains legacy hash normalization', () => {
+  const hash = (proposalReason: string, canonVersion: number) =>
+    buildDiffEvent({
+      noticeNum: 1,
+      beforeSnapshot: null,
+      afterSnapshot: { proposalReason },
+      detectedAt: new Date(0),
+      canonVersion,
+    }).eventHash;
+  expect(hash('A  B', 3)).not.toBe(hash('A B', 3));
+  expect(hash('A  B', 2)).toBe(hash('A B', 2));
+});
+
+it('isolates parallel jobs and uses the legacy bridge only for legacy origins', async () => {
+  const read = (num: number, version: number) =>
+    withArchiveReason(num, async () => {
+      captureBrowserReason(
+        String(num),
+        { kind: 'rendered-dom', source: 'pal', parserInput: pal('A<br>B') },
+        'AB',
+      );
+      await Promise.resolve();
+      rememberReasonOrigin(num, version);
+      expect(resolveArchiveReason(num + 100, 'AB', null)).toBe('AB');
+      const value = resolveArchiveReason(num, 'AB', 'AB');
+      expect(matchesCapturedReason(num, value, 'AB', 3)).toBe(true);
+      return value;
+    });
+  expect(await Promise.all([read(1, 1), read(2, 2), read(3, 3)])).toEqual([
+    'AB',
+    'AB',
+    'A\nB',
+  ]);
+});
+
+it('drops a stale section on ambiguous hydration and preserves an empty retry baseline', async () => {
+  await withArchiveReason(1, async () => {
+    captureBrowserReason(
+      '1',
+      { kind: 'rendered-dom', source: 'pal', parserInput: pal('A<br>B') },
+      'AB',
+    );
+    await captureHttpReason(
+      'likms-retry',
+      '1',
+      Promise.resolve({ data: 'AB', sources: [] }),
+    );
+    expect(resolveArchiveReason(1, 'AB', null)).toBe('AB');
+    expect(resolveArchiveReason(1, '', '  A\n B ')).toBe('  A\n B ');
+  });
+});

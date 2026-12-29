@@ -1421,48 +1421,62 @@ describe('NoticeArchiveService', () => {
         createIntegrityStateRepositoryMock() as any,
       );
 
-    it('appends a likms-sourced repair event without touching the archive row', async () => {
-      const repositoryMock = {
-        ...createRepositoryMock(),
-      };
-      const changeTrackingService = createChangeTrackingServiceMock();
-      repositoryMock.findOne.mockResolvedValue(
-        buildRow({
-          noticeNum: 2219810,
-          subject: '제안이유 보정 대상',
-          proposalReason: '',
-          contentId: 'PRC_LIKMS_1',
-          contentBillNumber: '2219810',
-        }),
-      );
-      const service = createService(repositoryMock, changeTrackingService);
+    it.each(['2', '3'])(
+      'canon v%s: appends a likms-sourced repair event without touching the archive row',
+      async (version) => {
+        const env = jest.replaceProperty(process, 'env', {
+          ...process.env,
+          PROPOSAL_REASON_CANON_VERSION: version,
+        });
+        try {
+          const repositoryMock = {
+            ...createRepositoryMock(),
+          };
+          const changeTrackingService = createChangeTrackingServiceMock();
+          repositoryMock.findOne.mockResolvedValue(
+            buildRow({
+              noticeNum: 2219810,
+              subject: '제안이유 보정 대상',
+              proposalReason: '',
+              contentId: 'PRC_LIKMS_1',
+              contentBillNumber: '2219810',
+            }),
+          );
+          const service = createService(repositoryMock, changeTrackingService);
 
-      await service.appendLikmsProposalReasonRepair(
-        2219810,
-        '  보정된 제안이유\n둘째 줄  ',
-      );
+          await service.appendLikmsProposalReasonRepair(
+            2219810,
+            '  보정된 제안이유\n둘째 줄  ',
+          );
 
-      expect(changeTrackingService.buildDiffEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          noticeNum: 2219810,
-          source: NoticeChangeSource.ARCHIVE_UPDATE_LIKMS_PROPOSAL_REASON,
-          afterSnapshot: expect.objectContaining({
-            proposalReason: '보정된 제안이유\n둘째 줄',
-          }),
-        }),
-      );
-      expect(
-        changeTrackingService.appendChangeEventWithDetails,
-      ).toHaveBeenCalledWith(
-        expect.objectContaining({
-          noticeNum: 2219810,
-          source: NoticeChangeSource.ARCHIVE_UPDATE_LIKMS_PROPOSAL_REASON,
-        }),
-      );
-      // Archive rows are immutable: the repair is chain-only.
-      expect(repositoryMock.update).not.toHaveBeenCalled();
-      expect(repositoryMock.save).not.toHaveBeenCalled();
-    });
+          expect(changeTrackingService.buildDiffEvent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              noticeNum: 2219810,
+              source: NoticeChangeSource.ARCHIVE_UPDATE_LIKMS_PROPOSAL_REASON,
+              afterSnapshot: expect.objectContaining({
+                proposalReason:
+                  version === '3'
+                    ? '  보정된 제안이유\n둘째 줄  '
+                    : '보정된 제안이유\n둘째 줄',
+              }),
+            }),
+          );
+          expect(
+            changeTrackingService.appendChangeEventWithDetails,
+          ).toHaveBeenCalledWith(
+            expect.objectContaining({
+              noticeNum: 2219810,
+              source: NoticeChangeSource.ARCHIVE_UPDATE_LIKMS_PROPOSAL_REASON,
+            }),
+          );
+          // Archive rows are immutable: the repair is chain-only.
+          expect(repositoryMock.update).not.toHaveBeenCalled();
+          expect(repositoryMock.save).not.toHaveBeenCalled();
+        } finally {
+          env.restore();
+        }
+      },
+    );
 
     it('does not append when the change chain already holds the same reason', async () => {
       const repositoryMock = {
@@ -1514,46 +1528,60 @@ describe('NoticeArchiveService', () => {
   });
 
   describe('proposalReason no-op protections', () => {
-    it('preserves line breaks when normalizing proposalReason during insert upsert', async () => {
-      const repositoryMock = {
-        ...createRepositoryMock(),
-      };
-      const changeTrackingService = createChangeTrackingServiceMock();
-      repositoryMock.findOne.mockResolvedValue(null);
+    it.each(['2', '3'])(
+      'canon v%s: preserves line breaks when normalizing proposalReason during insert upsert',
+      async (version) => {
+        const env = jest.replaceProperty(process, 'env', {
+          ...process.env,
+          PROPOSAL_REASON_CANON_VERSION: version,
+        });
+        try {
+          const repositoryMock = {
+            ...createRepositoryMock(),
+          };
+          const changeTrackingService = createChangeTrackingServiceMock();
+          repositoryMock.findOne.mockResolvedValue(null);
 
-      const service = new NoticeArchiveService(
-        repositoryMock as any,
-        createSummaryStateRepositoryMock() as any,
-        changeTrackingService as any,
-        createDiscordBridgeMock() as any,
-        createIntegrityCheckRepositoryMock() as any,
-        createIntegrityStateRepositoryMock() as any,
-      );
+          const service = new NoticeArchiveService(
+            repositoryMock as any,
+            createSummaryStateRepositoryMock() as any,
+            changeTrackingService as any,
+            createDiscordBridgeMock() as any,
+            createIntegrityCheckRepositoryMock() as any,
+            createIntegrityStateRepositoryMock() as any,
+          );
 
-      await service.upsertNoticeArchive(
-        {
-          num: 2219774,
-          subject: '개행 보존 테스트',
-          proposerCategory: '의원',
-          committee: '법사위',
-          link: 'https://example.com/2219774',
-          contentId: null,
-          attachments: { pdfFile: '', hwpFile: '' },
-        },
-        {
-          proposalReason: '  첫 줄  \n 둘째   줄 \n\n  넷째 줄  ',
-          sourceHtml: null,
-          htmlSha256: null,
-          httpMetadata: null,
-        },
-      );
+          await service.upsertNoticeArchive(
+            {
+              num: 2219774,
+              subject: '개행 보존 테스트',
+              proposerCategory: '의원',
+              committee: '법사위',
+              link: 'https://example.com/2219774',
+              contentId: null,
+              attachments: { pdfFile: '', hwpFile: '' },
+            },
+            {
+              proposalReason: '  첫 줄  \n 둘째   줄 \n\n  넷째 줄  ',
+              sourceHtml: null,
+              htmlSha256: null,
+              httpMetadata: null,
+            },
+          );
 
-      expect(repositoryMock.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          proposalReason: '첫 줄\n둘째 줄\n\n넷째 줄',
-        }),
-      );
-    });
+          expect(repositoryMock.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+              proposalReason:
+                version === '3'
+                  ? '  첫 줄  \n 둘째   줄 \n\n  넷째 줄  '
+                  : '첫 줄\n둘째 줄\n\n넷째 줄',
+            }),
+          );
+        } finally {
+          env.restore();
+        }
+      },
+    );
 
     it('does not append an event when proposalReason differs only by whitespace normalization', async () => {
       const repositoryMock = {

@@ -1,4 +1,3 @@
-import { readingLayout } from '../modules/notice/reason-evidence';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { extractProposalReasonSource, type RenderedDomInput } from 'pal-crawl';
@@ -105,7 +104,8 @@ try {
         detectedAt: new Date(0),
         beforeSnapshot: { proposalReason: before, committee: 'A' },
         afterSnapshot: {
-          proposalReason: canonicalizeProposalReason(reason),
+          proposalReason:
+            canonVersion === 3 ? reason : canonicalizeProposalReason(reason),
           committee: other ? 'B' : 'A',
         },
         canonVersion,
@@ -156,11 +156,6 @@ try {
     )
       count('mixedHashMismatch');
     if (event(before, 3).shouldAppend) count('versionOnlyAppend');
-    const layout = readingLayout(before, text);
-    if (layout) {
-      count('potentialLayout');
-      if (event(layout).shouldAppend) count('layoutUnsafeForTracking');
-    }
     if (event(before).shouldAppend) count('baselineAppend');
   }
   console.log(JSON.stringify({ ...counts, distinct: seen.size }));

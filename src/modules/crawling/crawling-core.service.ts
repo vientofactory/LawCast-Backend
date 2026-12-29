@@ -19,7 +19,6 @@ import {
   type LikmsStateCrawlerConfig,
   type PalCrawlConfig,
 } from 'pal-crawl';
-import type { HTTPResponse } from 'puppeteer';
 import { URL } from 'node:url';
 import sharp from 'sharp';
 import { APP_CONSTANTS } from '../../config/app.config';
@@ -36,7 +35,6 @@ import {
   isLikmsNsmSourceEnabled,
   isNsmCrawlerEnabled,
   isPalCrawlerEnabled,
-  isReasonCaptureEnabled,
 } from '../../utils/crawler-activation.utils';
 import { BrowserLeaseManagerService } from './browser-lease-manager.service';
 import { recoverCompetentAuthorityName } from './utils/competent-authority-autocomplete.utils';
@@ -49,6 +47,7 @@ import {
 } from './utils/waitingroom-bypass';
 import { isNsmPortalErrorPageHtml } from './utils/nsm-portal-error-page.util';
 import {
+  isReasonCaptureEnabled,
   captureHttpReason,
   captureBrowserReason,
 } from './proposal-reason-capture';
@@ -282,24 +281,6 @@ function rejectNsmErrorShell(
     /\b404\b[\s\S]{0,100}not found/i.test(html)
   ) {
     throw new Error('NSM browser returned an error page without bill detail');
-  }
-}
-
-// Keep the browser body separate from the DOM and from pre-decode HTTP evidence.
-// A stale waiting-room response or a redirect must not be attached to this bill.
-async function nsmBrowserBody(
-  response: HTTPResponse | null,
-  expected: string,
-  current: string,
-): Promise<Buffer | undefined> {
-  if (!response || current !== expected) return undefined;
-  try {
-    if (response.status() !== 200 || response.url() !== expected)
-      return undefined;
-    const bytes = await response.content();
-    return bytes.length ? Buffer.from(bytes) : undefined;
-  } catch {
-    return undefined;
   }
 }
 
@@ -1231,7 +1212,6 @@ export class CrawlingCoreService {
         try {
           const options = { tag: `bill ${normalized}` };
           let html: string;
-          let response: HTTPResponse | null = null;
           if (target.source === 'likms') {
             await navigateWithWaitingroomBypass(page, detailUrl, options);
             // Match the full capture: the bill-info panel is filled by AJAX.
@@ -1243,7 +1223,7 @@ export class CrawlingCoreService {
             }
             html = await page.content();
           } else {
-            ({ html, response } = await fetchPageHtmlViaBrowser(
+            ({ html } = await fetchPageHtmlViaBrowser(
               page,
               detailUrl,
               options,
@@ -1259,9 +1239,6 @@ export class CrawlingCoreService {
                 parserInput: html,
               },
               detail.proposalReason,
-              response
-                ? await nsmBrowserBody(response, detailUrl, page.url())
-                : undefined,
             );
           }
           if (target.source === 'nsm') rejectNsmErrorShell(html, detail);
@@ -1613,7 +1590,6 @@ export class CrawlingCoreService {
               normalized,
               { kind: 'rendered-dom', source: 'nsm', parserInput: html },
               detail?.proposalReason,
-              await nsmBrowserBody(response, detailUrl, responseUrl),
             );
           }
 

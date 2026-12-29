@@ -1,3 +1,8 @@
+import {
+  reasonWriteVersion,
+  canonicalizeProposalReason,
+  sameProposalReason,
+} from '../../utils/proposal-reason.utils';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import {
@@ -20,8 +25,6 @@ export interface ReasonObservation {
   reason: Reason;
   sources: readonly SourceArtifact[];
   dom?: RenderedDomInput;
-  // Chromium can decode or re-encode a response. Never claim wire fidelity.
-  browserResponseBytes?: Buffer;
   provider?: SourceArtifact;
   section: ProposalReasonSource | null;
   status:
@@ -36,19 +39,29 @@ export interface ReasonObservation {
 
 // No process-wide response cache. The caller owns any retained observations.
 type Observer = (value: ReasonObservation) => void | Promise<void>;
-const observers = new AsyncLocalStorage<{ observer?: Observer }>();
+const observers = new AsyncLocalStorage<{
+  observer?: Observer;
+  archive?: ArchiveReason;
+}>();
 const logger = LoggerUtils.getContextLogger('ProposalReasonCapture');
+
+// Standalone clients have no archive consumer; do not pay for extraction.
+export function isReasonCaptureEnabled(): boolean {
+  return reasonWriteVersion() === 3 && !!observers.getStore()?.observer;
+}
 
 export async function withReasonObserver<T>(
   observer: Observer,
   run: () => Promise<T>,
+  archive?: ArchiveReason,
 ): Promise<T> {
   // Pooled sockets may outlive the call. Release the observer and its closure.
-  const scope = { observer };
+  const scope = { observer, archive };
   try {
     return await observers.run(scope, run);
   } finally {
     scope.observer = undefined;
+    scope.archive = undefined;
   }
 }
 
@@ -58,7 +71,6 @@ function observe(
   reason: Reason,
   sources: SourceArtifact[],
   dom?: RenderedDomInput,
-  browserResponseBytes?: Buffer,
 ): void {
   try {
     const providers = sources.filter((s) => s.providesProposalReason);
@@ -93,7 +105,6 @@ function observe(
       reason,
       sources,
       dom,
-      browserResponseBytes,
       provider,
       section,
       status,
@@ -142,7 +153,84 @@ export function captureBrowserReason(
   lookupId: string,
   dom: RenderedDomInput,
   reason: Reason,
-  browserResponseBytes?: Buffer,
 ): void {
-  observe('browser', lookupId, reason, [], dom, browserResponseBytes);
+  observe('browser', lookupId, reason, [], dom);
+}
+
+// Keep only the paired parser result and section inside this notice's job.
+interface ArchiveReason {
+  num: number;
+  legacy?: string;
+  text?: string;
+  originVersion?: number;
+  chosen?: string;
+}
+
+export function withArchiveReason<T>(
+  num: number,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (reasonWriteVersion() !== 3) return run();
+  const archive: ArchiveReason = { num };
+  return withReasonObserver(
+    ({ reason, provider, dom, section }) => {
+      archive.legacy = canonicalizeProposalReason(reason) ?? undefined;
+      archive.text =
+        (provider || dom) && section?.text.trim() ? section.text : undefined;
+      archive.chosen = undefined;
+    },
+    run,
+    archive,
+  );
+}
+
+function currentArchive(num: number) {
+  const archive = observers.getStore()?.archive;
+  return archive?.num === num ? archive : undefined;
+}
+
+export function rememberReasonOrigin(num: number, version?: number) {
+  const archive = currentArchive(num);
+  if (archive) archive.originVersion = version;
+}
+
+export function resolveArchiveReason(
+  num: number,
+  incoming: Reason,
+  before: Reason,
+): string | null {
+  const legacy = canonicalizeProposalReason(incoming);
+  if (reasonWriteVersion() !== 3)
+    return legacy ?? canonicalizeProposalReason(before);
+  if (!legacy) return before ?? null;
+  const archive = currentArchive(num);
+  const paired = archive?.legacy === legacy ? archive : undefined;
+  const candidate = paired?.text ?? incoming;
+  // Only pre-v3 records may have lost a boundary such as A<br>B -> AB.
+  const legacyMatch =
+    paired?.text &&
+    paired.originVersion != null &&
+    paired.originVersion < 3 &&
+    sameProposalReason(before, legacy, 2);
+  const chosen =
+    before && (legacyMatch || sameProposalReason(before, candidate, 3))
+      ? before
+      : candidate;
+  if (paired) paired.chosen = chosen;
+  return chosen;
+}
+
+export function matchesCapturedReason(
+  num: number,
+  latest: string,
+  incoming: string,
+  version: number,
+) {
+  const archive = currentArchive(num);
+  if (
+    archive?.chosen &&
+    archive.legacy === canonicalizeProposalReason(incoming)
+  )
+    return latest === archive.chosen;
+  return sameProposalReason(latest, incoming, version);
 }

@@ -54,17 +54,20 @@ export function buildDiffEvent(
   // For non-created events, append only when tracked fields changed.
   const shouldAppend = eventType === CHANGE_EVENT_TYPE.CREATED || diff.changed;
 
-  const hashPayload = canonicalStringify({
-    noticeNum: input.noticeNum,
-    detectedAt: detectedAt.toISOString(),
-    eventType,
-    source: input.source ?? null,
-    hashAlgo,
+  const hashPayload = canonicalStringify(
+    {
+      noticeNum: input.noticeNum,
+      detectedAt: detectedAt.toISOString(),
+      eventType,
+      source: input.source ?? null,
+      hashAlgo,
+      canonVersion,
+      before: diff.normalizedBefore,
+      after: diff.normalizedAfter,
+      details: diff.details,
+    },
     canonVersion,
-    before: diff.normalizedBefore,
-    after: diff.normalizedAfter,
-    details: diff.details,
-  });
+  );
 
   const eventHash = sha256Hex(hashPayload);
 

@@ -1,6 +1,8 @@
 import { PalParser, NsmLmStsParser, LikmsNsmAdapter } from 'pal-crawl';
-import { withArchiveEvidence } from '../modules/notice/reason-evidence';
-import { captureHttpReason } from '../modules/crawling/proposal-reason-capture';
+import {
+  withArchiveReason,
+  captureHttpReason,
+} from '../modules/crawling/proposal-reason-capture';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1213,8 +1215,6 @@ describe('Diffchain API (e2e)', () => {
     const env = jest.replaceProperty(process, 'env', {
       ...process.env,
       PROPOSAL_REASON_CANON_VERSION: '3',
-      CRAWLING_REASON_CAPTURE_ENABLED: '1',
-      CRAWLING_REASON_DB: path.join(fixtureDirectory, 'cross.sqlite'),
     });
     const num = 1894;
     const notice = {
@@ -1231,7 +1231,7 @@ describe('Diffchain API (e2e)', () => {
       years: number,
       committee = notice.committee,
     ) =>
-      withArchiveEvidence(num, async () => {
+      withArchiveReason(num, async () => {
         const body = '제안이유 및 주요내용<br> ' + years + '년 이내';
         const html =
           source === 'pal'
@@ -1277,7 +1277,7 @@ describe('Diffchain API (e2e)', () => {
       await collect('pal', 5);
       const first = await changeTrackingService.getLastEventForNotice(num);
       expect(await archive.getLatestProposalReasonForNotice(num)).toBe(
-        '제안이유 및 주요내용 5년 이내',
+        '제안이유 및 주요내용\n 5년 이내',
       );
       await collect('nsm', 5);
       await collect('likms', 5);
@@ -1290,14 +1290,14 @@ describe('Diffchain API (e2e)', () => {
         (await changeTrackingService.getLastEventForNotice(num)).eventHeight,
       ).toBe(first.eventHeight + 1);
       expect(await archive.getLatestProposalReasonForNotice(num)).toBe(
-        '제안이유 및 주요내용 5년 이내',
+        '제안이유 및 주요내용\n 5년 이내',
       );
       await collect('likms', 10, '법제사법위원회');
       expect(
         (await changeTrackingService.getLastEventForNotice(num)).eventHeight,
       ).toBe(first.eventHeight + 2);
       expect(await archive.getLatestProposalReasonForNotice(num)).toBe(
-        '10년 이내',
+        '제안이유 및 주요내용\n 10년 이내',
       );
       await collect('pal', 10, '법제사법위원회');
       expect(
@@ -1311,14 +1311,12 @@ describe('Diffchain API (e2e)', () => {
     }
   });
 
-  it('binds a captured layout to the actual revision without changing the chain on replay', async () => {
+  it('archives exact section text to the actual revision without changing the chain on replay', async () => {
     const archive = moduleRef.get(NoticeArchiveService);
     const original = process.env;
     process.env = {
       ...original,
-      CRAWLING_REASON_CAPTURE_ENABLED: '1',
-      CRAWLING_REASON_DB: path.join(fixtureDirectory, 'reasons.sqlite'),
-      REASON_LAYOUT_ENABLED: 'true',
+      PROPOSAL_REASON_CANON_VERSION: '3',
     };
     const num = 1892;
     const notice = {
@@ -1327,18 +1325,18 @@ describe('Diffchain API (e2e)', () => {
       proposerCategory: '의원',
       committee: '정무위원회',
       link: 'https://example.test',
-      contentId: 'PRC_X',
+      contentId: 'PRC_1892',
       attachments: { pdfFile: '', hwpFile: '' },
     };
     const html =
-      '<div class="card-wrap"><div class="item"><h4>제안이유 및 주요내용</h4><div class="desc">A<br> B</div></div></div>';
-    const collect = () =>
-      withArchiveEvidence(num, async () => {
+      '<div class="card-wrap"><div class="item"><h4>제안이유 및 주요내용</h4><div class="desc">A<br>B</div></div></div>';
+    const collect = (id = num) =>
+      withArchiveReason(id, async () => {
         const data = await captureHttpReason(
           'pal',
           'PRC_X',
           Promise.resolve({
-            data: { proposalReason: 'A B' },
+            data: { proposalReason: 'AB' },
             sources: [
               {
                 source: 'pal',
@@ -1355,7 +1353,10 @@ describe('Diffchain API (e2e)', () => {
             ],
           }),
         );
-        await archive.upsertNoticeArchive(notice, data);
+        await archive.upsertNoticeArchive(
+          { ...notice, num: id, contentId: 'PRC_' + id },
+          data,
+        );
       });
     try {
       await collect();
@@ -1366,20 +1367,37 @@ describe('Diffchain API (e2e)', () => {
       ).toBe(first.eventHash);
       const current = await archive.getArchivedNoticeDetailWithRevision(num);
       expect(current.detail.originalContent).toMatchObject({
-        proposalReason: 'A B',
-        proposalReasonLayout: 'A\n B',
+        proposalReason: 'A\nB',
       });
-      await archive.upsertNoticeArchive(notice, { proposalReason: 'A C' });
-      const latest = await archive.getArchivedNoticeDetailWithRevision(num);
-      expect(latest.detail.originalContent.proposalReason).toBe('A C');
+      const exact = '  A\r\n\r\n\t C\u00a0\u200b\u2028D  \n';
+      await archive.upsertNoticeArchive(notice, { proposalReason: exact });
+      expect(await archive.getLatestProposalReasonForNotice(num)).toBe(exact);
+      const response = await request(app.getHttpServer())
+        .get('/api/notices/1892/detail')
+        .expect(200);
+      expect(response.body.data.originalContent.proposalReason).toBe(exact);
       expect(
-        latest.detail.originalContent.proposalReasonLayout,
-      ).toBeUndefined();
+        (await auditFixture(changeTrackingService, 'weekly')).failures,
+      ).toEqual([]);
+      const latest = await archive.getArchivedNoticeDetailWithRevision(num);
+      expect(latest.detail.originalContent.proposalReason).toBe(exact);
+      expect(latest.detail.originalContent).not.toHaveProperty(
+        'proposalReasonLayout',
+      );
       const old = await archive.getArchivedNoticeDetailWithRevision(
         num,
         String(first.eventHeight),
       );
-      expect(old.detail.originalContent.proposalReasonLayout).toBe('A\n B');
+      expect(old.detail.originalContent.proposalReason).toBe('A\nB');
+      process.env.PROPOSAL_REASON_CANON_VERSION = '2';
+      const legacy = { ...notice, num: 1895, contentId: 'PRC_1895' };
+      await archive.upsertNoticeArchive(legacy, { proposalReason: 'AB' });
+      const head = await changeTrackingService.getLastEventForNotice(1895);
+      process.env.PROPOSAL_REASON_CANON_VERSION = '3';
+      await collect(1895);
+      expect(
+        (await changeTrackingService.getLastEventForNotice(1895)).eventHash,
+      ).toBe(head.eventHash);
     } finally {
       process.env = original;
     }
