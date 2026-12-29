@@ -41,7 +41,7 @@
   "homepage": "https://github.com/vientofactory/Lawcast-Backend#readme",
   "dependencies": {
     "@cf-wasm/resvg": "0.4.0",
-    "@cf-wasm/satori": "0.4.2",
+    "@cf-wasm/satori": "0.6.0",
     "@file-kiwi/node": "^1.0.9",
     "@grpc/grpc-js": "1.14.7",
     "@grpc/proto-loader": "0.8.1",
