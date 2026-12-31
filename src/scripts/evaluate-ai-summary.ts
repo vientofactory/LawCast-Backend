@@ -1,3 +1,9 @@
+import createConfig from '../config/app.config';
+import { prepareAiSummary } from '../modules/ai-summary/ai-summary.guardrail';
+import {
+  AI_SUMMARY_MODEL_TEMPERATURE,
+  AI_SUMMARY_MODEL_NUM_PREDICT,
+} from '../modules/ai-summary/ai-summary-prompt.util';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ConfigService } from '@nestjs/config';
@@ -20,12 +26,13 @@ async function main(): Promise<void> {
   const samples = JSON.parse(readFileSync(resolve(input), 'utf8')) as Sample[];
   if (!Array.isArray(samples) || samples.length > 50)
     throw new Error('Expected at most 50 samples');
+  const { model } = createConfig().ollama;
   const client = new OllamaClientService(
     new ConfigService({
       ollama: {
         enabled: true,
         apiUrl: 'http://localhost:11434',
-        model: 'exaone3.5:2.4b',
+        model,
         timeout: 1800000,
       },
     }),
@@ -33,9 +40,11 @@ async function main(): Promise<void> {
   const service = new AiSummaryService(client);
   const generate = client.generate.bind(client);
   let raw = '';
+  let guided = false;
   let prompt: string;
   let attempts: string[] = [];
   client.generate = async (request) => {
+    guided = JSON.stringify(request.format).includes('"pattern"');
     prompt = request.prompt;
     const response = await generate(request);
     raw =
@@ -55,18 +64,46 @@ async function main(): Promise<void> {
       sample.title,
       sample.proposalReason,
     );
+    const input = prepareAiSummary(sample.title, sample.proposalReason);
+    const selection =
+      summary === null ? null : (JSON.parse(raw) as { passageId: number });
+    const sourceText =
+      input.status === 'ready'
+        ? (input.prepared.candidates.find(
+            (candidate) => candidate.id === selection?.passageId,
+          )?.text ?? null)
+        : null;
+    const mode =
+      summary === null
+        ? attempts.length
+          ? 'failed'
+          : 'blocked'
+        : summary === sourceText
+          ? 'source'
+          : attempts.length === 1
+            ? 'draft'
+            : guided
+              ? 'guided'
+              : 'retry';
     results.push({
       ...sample,
       prompt,
       raw,
       attempts,
       summary,
+      sourceText,
+      mode,
       elapsedMs: Date.now() - start,
     });
     writeFileSync(
       resolve(output),
       JSON.stringify(
-        { model: 'exaone3.5:2.4b', temperature: 0.2, numPredict: 220, results },
+        {
+          model,
+          temperature: AI_SUMMARY_MODEL_TEMPERATURE,
+          numPredict: AI_SUMMARY_MODEL_NUM_PREDICT,
+          results,
+        },
         null,
         2,
       ),

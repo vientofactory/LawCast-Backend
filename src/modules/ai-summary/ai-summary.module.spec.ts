@@ -18,7 +18,9 @@ describe('AI summary module with real provider HTTP boundaries', () => {
   let requests: unknown[];
 
   beforeEach(async () => {
-    responses = [{ status: 200, raw: '{"passageId":1}' }];
+    responses = [
+      { status: 200, raw: '{"passageId":1,"summary":"지원 대상을 확대한다."}' },
+    ];
     requests = [];
     server = createServer((request, response) => {
       if (request.url === '/api/tags') {
@@ -80,7 +82,7 @@ describe('AI summary module with real provider HTTP boundaries', () => {
         'title',
         '이에 지원 대상을 확대하려는 것임.',
       ),
-    ).toBe('지원 대상을 확대하려는 것임.');
+    ).toBe('지원 대상을 확대한다.');
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       model: 'fixture',
@@ -93,7 +95,7 @@ describe('AI summary module with real provider HTTP boundaries', () => {
       failed: 0,
     });
   });
-  it('performs a single bounded reselect while preserving healthy transport for content rejection', async () => {
+  it('performs a single bounded rewrite while preserving healthy transport for content rejection', async () => {
     responses = [
       { status: 200, raw: 'untrusted prose' },
       { status: 200, raw: '{"passageId":99}' },

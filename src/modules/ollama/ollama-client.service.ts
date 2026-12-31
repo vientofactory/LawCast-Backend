@@ -81,7 +81,7 @@ export class OllamaClientService {
         ? AIHealthStatus.Misconfigured
         : AIHealthStatus.Disabled;
       this.logger.log(
-        'Ollama is disabled or misconfigured. Set OLLAMA_ENABLED=true with OLLAMA_API_URL and OLLAMA_MODEL to enable it.',
+        'Ollama is disabled or misconfigured. Set OLLAMA_ENABLED=true with OLLAMA_API_URL to enable it.',
       );
       return;
     }

@@ -90,3 +90,31 @@ describe('app.config recaptcha.minScore', () => {
     expect(Number.isNaN(scoreWithEnv('invalid'))).toBe(true);
   });
 });
+
+describe('Ollama defaults', () => {
+  it.each([
+    [undefined, undefined, undefined, false, 'exaone3.5:7.8b'],
+    ['http://localhost:11434', undefined, undefined, true, 'exaone3.5:7.8b'],
+    ['http://localhost:11434', ' ', 'true', true, 'exaone3.5:7.8b'],
+    ['http://localhost:11434', ' custom:7b ', 'false', false, 'custom:7b'],
+  ] as const)(
+    'resolves URL %s, model %s and flag %s',
+    (url, model, flag, enabled, expected) => {
+      const original = process.env;
+      try {
+        process.env = {
+          ...original,
+          OLLAMA_API_URL: url,
+          OLLAMA_MODEL: model,
+          OLLAMA_ENABLED: flag,
+        };
+        expect(createConfig().ollama).toMatchObject({
+          enabled,
+          model: expected,
+        });
+      } finally {
+        process.env = original;
+      }
+    },
+  );
+});

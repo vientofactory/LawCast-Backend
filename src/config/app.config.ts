@@ -630,10 +630,9 @@ export default (): AppConfig => ({
     enabled:
       process.env.OLLAMA_ENABLED !== undefined
         ? process.env.OLLAMA_ENABLED.toLowerCase() === 'true'
-        : !!process.env.OLLAMA_API_URL?.trim() &&
-          !!process.env.OLLAMA_MODEL?.trim(),
+        : !!process.env.OLLAMA_API_URL?.trim(),
     apiUrl: process.env.OLLAMA_API_URL?.trim() || '',
-    model: process.env.OLLAMA_MODEL?.trim() || '',
+    model: process.env.OLLAMA_MODEL?.trim() || 'exaone3.5:7.8b',
     timeout: parseInt(process.env.OLLAMA_TIMEOUT, 10) || 10000,
     healthTimeoutMs: parseIntWithDefault(
       process.env.OLLAMA_HEALTH_TIMEOUT_MS,

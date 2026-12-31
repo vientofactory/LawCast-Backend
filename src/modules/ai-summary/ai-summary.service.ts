@@ -11,7 +11,7 @@ import {
 import {
   prepareAiSummary,
   validateAiSummaryOutput,
-  buildAiSummaryRetryPrompt,
+  prepareAiSummaryRetry,
 } from './ai-summary.guardrail';
 
 export interface AiSummaryRuntimeMetrics extends OllamaRuntimeMetrics {
@@ -60,16 +60,13 @@ export class AiSummaryService {
       this.summarySkipped += 1;
       return null;
     }
-    const { prepared } = input;
+    let { prepared } = input;
     this.summaryTotal += 1;
     const startedAt = Date.now();
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const raw = await this.ollamaClient.generate({
-          prompt:
-            attempt === 0
-              ? prepared.prompt
-              : buildAiSummaryRetryPrompt(prepared),
+          prompt: prepared.prompt,
           format: prepared.schema,
           options: {
             temperature: AI_SUMMARY_MODEL_TEMPERATURE,
@@ -84,6 +81,8 @@ export class AiSummaryService {
           this.lastSummaryError = null;
           return output.summary;
         }
+        if (attempt === 0)
+          prepared = prepareAiSummaryRetry(prepared, output.sourceId);
         // Log only decision metadata, never the source, prompt or raw provider response.
         this.logger.debug(
           `Output guard rejected attempt ${attempt + 1}: ${output.reason}`,

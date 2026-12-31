@@ -55,6 +55,7 @@ function collectSourceSentences(proposalReason: string): string[] {
 /** Remove only the existing connective/citation wrappers and normalize whitespace. */
 function cleanSourceStatement(statement: string): string {
   return statement
+    .replace(/^(?:대안의\s*)?제안이유(?:\s*및\s*주요내용)?\s+/, '')
     .replace(PROPOSAL_CONNECTIVE, '')
     .replace(/^(?:아울러|또한)(?:\s*[,，]\s*|\s+)/, '')
     .replace(TRAILING_ARTICLE_REFERENCE, '')
