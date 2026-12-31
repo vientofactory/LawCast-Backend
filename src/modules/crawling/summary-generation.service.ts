@@ -306,10 +306,8 @@ export class SummaryGenerationService {
       identity: string;
     },
   ): Promise<{ aiSummary: string | null; aiSummaryStatus: AISummaryStatus }> {
-    const summary = await this.aiSummaryService.summarizeProposal(
-      title,
-      proposalReason,
-    );
+    const { summary, status } =
+      await this.aiSummaryService.summarizeWithOutcome(title, proposalReason);
     if (context.logOllamaActivity) {
       this.logOllama(
         `Response summary ${context.progressLabel} (${context.identity}, success=${!!summary})`,
@@ -318,9 +316,12 @@ export class SummaryGenerationService {
     }
     return {
       aiSummary: summary,
-      aiSummaryStatus: summary
-        ? AI_SUMMARY_STATUS.READY
-        : AI_SUMMARY_STATUS.UNAVAILABLE,
+      aiSummaryStatus:
+        status === 'accepted'
+          ? AI_SUMMARY_STATUS.READY
+          : status === 'unavailable'
+            ? AI_SUMMARY_STATUS.UNAVAILABLE
+            : AI_SUMMARY_STATUS.NOT_SUPPORTED,
     };
   }
 

@@ -1,3 +1,5 @@
+import { createCache } from 'cache-manager';
+import { CacheService } from '../modules/cache/cache.service';
 import createConfig from '../config/app.config';
 import { prepareAiSummary } from '../modules/ai-summary/ai-summary.guardrail';
 import {
@@ -37,7 +39,7 @@ async function main(): Promise<void> {
       },
     }),
   );
-  const service = new AiSummaryService(client);
+  const service = new AiSummaryService(client, new CacheService(createCache()));
   const generate = client.generate.bind(client);
   let raw = '';
   let guided = false;

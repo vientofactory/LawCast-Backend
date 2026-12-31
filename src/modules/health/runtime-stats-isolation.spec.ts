@@ -1,3 +1,5 @@
+import { createCache } from 'cache-manager';
+import { CacheService } from '../cache/cache.service';
 import { createServer, type Server } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { ConfigService } from '@nestjs/config';
@@ -44,7 +46,10 @@ describe('runtime telemetry while a real stats HTTP dependency waits', () => {
     const client = new OllamaClientService({
       get: (key: string, fallback: unknown) => values[key] ?? fallback,
     } as ConfigService);
-    const summary = new AiSummaryService(client);
+    const summary = new AiSummaryService(
+      client,
+      new CacheService(createCache()),
+    );
     const service = new RuntimeStatsService(
       { get: async () => null } as never,
       {} as never,

@@ -946,11 +946,13 @@ describe('Diffchain API (e2e)', () => {
     // Pre-fix the contentId filter kept this row out of the scan entirely.
     expect(candidate).toBeDefined();
 
-    const summarizeProposal = jest.fn().mockResolvedValue('복구된 요약');
+    const summarizeWithOutcome = jest
+      .fn()
+      .mockResolvedValue({ status: 'accepted', summary: '복구된 요약' });
     const summaryGenerationService = new SummaryGenerationService(
       {
         isEnabled: () => true,
-        summarizeProposal,
+        summarizeWithOutcome,
       } as unknown as AiSummaryService,
       {
         getContent: jest.fn().mockResolvedValue({
@@ -969,7 +971,7 @@ describe('Diffchain API (e2e)', () => {
       aiSummary: '복구된 요약',
       aiSummaryStatus: 'ready',
     });
-    expect(summarizeProposal).toHaveBeenCalledWith(
+    expect(summarizeWithOutcome).toHaveBeenCalledWith(
       'LIKMS 2209401 상세',
       '나중 리비전에 도착한 제안이유',
     );
@@ -999,7 +1001,9 @@ describe('Diffchain API (e2e)', () => {
       '체인에서 회수한 제안이유 본문',
     );
 
-    const summarizeProposal = jest.fn().mockResolvedValue('체인 복구 요약');
+    const summarizeWithOutcome = jest
+      .fn()
+      .mockResolvedValue({ status: 'accepted', summary: '체인 복구 요약' });
     const getContent = jest.fn().mockResolvedValue({
       title: 'LIKMS 9301 상세',
       proposalReason: '',
@@ -1007,7 +1011,7 @@ describe('Diffchain API (e2e)', () => {
     const summaryGenerationService = new SummaryGenerationService(
       {
         isEnabled: () => true,
-        summarizeProposal,
+        summarizeWithOutcome,
       } as unknown as AiSummaryService,
       { getContent } as unknown as CrawlingCoreService,
       noticeArchiveService,
@@ -1028,7 +1032,7 @@ describe('Diffchain API (e2e)', () => {
       aiSummary: '체인 복구 요약',
       aiSummaryStatus: 'ready',
     });
-    expect(summarizeProposal).toHaveBeenCalledWith(
+    expect(summarizeWithOutcome).toHaveBeenCalledWith(
       'LIKMS 9301 상세',
       '체인에서 회수한 제안이유 본문',
     );

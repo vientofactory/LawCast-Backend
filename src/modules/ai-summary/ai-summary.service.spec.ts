@@ -1,3 +1,5 @@
+import { createCache } from 'cache-manager';
+import { CacheService } from '../cache/cache.service';
 import { AiSummaryService } from './ai-summary.service';
 import {
   OllamaClientService,
@@ -24,12 +26,15 @@ describe('AiSummaryService bounded guarded execution', () => {
       model: 'fixture',
       health: { status: AIHealthStatus.Healthy },
     });
-    service = new AiSummaryService({
-      generate,
-      isConfigured,
-      isEnabled: () => true,
-      getMetrics,
-    } as unknown as OllamaClientService);
+    service = new AiSummaryService(
+      {
+        generate,
+        isConfigured,
+        isEnabled: () => true,
+        getMetrics,
+      } as unknown as OllamaClientService,
+      new CacheService(createCache()),
+    );
   });
 
   it('sends the approved prompt and schema while returning only source-owned text', async () => {
@@ -188,10 +193,13 @@ it('uses evidence-constrained decoding only on retry and still validates the ret
     .mockResolvedValueOnce(
       '{"passageId":1,"summary":"정부가 지원 대상을 확대한다."}',
     );
-  const service = new AiSummaryService({
-    generate,
-    isConfigured: () => true,
-  } as unknown as OllamaClientService);
+  const service = new AiSummaryService(
+    {
+      generate,
+      isConfigured: () => true,
+    } as unknown as OllamaClientService,
+    new CacheService(createCache()),
+  );
   expect(
     await service.summarizeProposal(
       'title',

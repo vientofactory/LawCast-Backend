@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { CacheModule } from '@nestjs/cache-manager';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigModule } from '@nestjs/config';
 import { AiSummaryModule } from './ai-summary.module';
@@ -50,6 +51,7 @@ describe('AI summary module with real provider HTTP boundaries', () => {
     const port = (server.address() as { port: number }).port;
     module = await Test.createTestingModule({
       imports: [
+        CacheModule.register({ isGlobal: true }),
         ConfigModule.forRoot({
           isGlobal: true,
           ignoreEnvFile: true,

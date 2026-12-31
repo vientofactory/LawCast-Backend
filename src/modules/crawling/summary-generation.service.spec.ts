@@ -42,7 +42,7 @@ describe('SummaryGenerationService', () => {
           provide: AiSummaryService,
           useValue: {
             isEnabled: jest.fn(),
-            summarizeProposal: jest.fn(),
+            summarizeWithOutcome: jest.fn(),
           },
         },
         {
@@ -103,7 +103,7 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeWithOutcome).not.toHaveBeenCalled();
     });
 
     it('should return notices with archived summaries when available', async () => {
@@ -131,7 +131,7 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeWithOutcome).not.toHaveBeenCalled();
     });
 
     it('should generate a new summary when archive state is not_requested', async () => {
@@ -152,9 +152,10 @@ describe('SummaryGenerationService', () => {
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '새로운 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '새로운 요약',
+      });
 
       const result = await service.enrichNoticesWithSummary(
         [mockNotice],
@@ -164,7 +165,7 @@ describe('SummaryGenerationService', () => {
 
       expect(result[0].aiSummary).toBe('새로운 요약');
       expect(result[0].aiSummaryStatus).toBe('ready');
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalled();
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalled();
     });
 
     it('should retry unavailable archived summaries when option is enabled', async () => {
@@ -184,9 +185,10 @@ describe('SummaryGenerationService', () => {
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '새로운 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '새로운 요약',
+      });
 
       const result = await service.enrichNoticesWithSummary(
         [mockNotice],
@@ -202,7 +204,7 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalledWith(
         'Test Title',
         'Test Proposal Reason',
       );
@@ -214,9 +216,10 @@ describe('SummaryGenerationService', () => {
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '새로운 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '새로운 요약',
+      });
 
       const result = await service.enrichNoticesWithSummary([mockNotice]);
 
@@ -227,7 +230,7 @@ describe('SummaryGenerationService', () => {
           aiSummaryStatus: 'ready',
         },
       ]);
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalledWith(
         'Test Title',
         'Test Proposal Reason',
       );
@@ -246,9 +249,10 @@ describe('SummaryGenerationService', () => {
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '요약',
+      });
 
       const result = await service.enrichNoticesWithSummary(notices);
 
@@ -269,7 +273,7 @@ describe('SummaryGenerationService', () => {
       await expect(
         service.generateSummaryForNotice(mockNoticeWithoutContentId),
       ).rejects.toBe(error);
-      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeWithOutcome).not.toHaveBeenCalled();
     });
 
     it('preserves the existing inside-try chain lookup failure for content-id notices', async () => {
@@ -284,7 +288,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: null,
         aiSummaryStatus: 'unavailable',
       });
-      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeWithOutcome).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -305,9 +309,12 @@ describe('SummaryGenerationService', () => {
           .spyOn(service['logger'], 'log')
           .mockImplementation(() => {});
         for (const summary of [null, '', ' ', 'summary']) {
-          (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
+          (
+            aiSummaryService.summarizeWithOutcome as jest.Mock
+          ).mockResolvedValue({
+            status: summary ? 'accepted' : 'unavailable',
             summary,
-          );
+          });
           await expect(
             service.generateSummaryForNotice(notice, {
               logOllamaActivity: true,
@@ -323,7 +330,7 @@ describe('SummaryGenerationService', () => {
             `[Ollama][refactor] Response summary 1/2 (${identity}, success=${!!summary})`,
           );
         }
-        expect(aiSummaryService.summarizeProposal).toHaveBeenLastCalledWith(
+        expect(aiSummaryService.summarizeWithOutcome).toHaveBeenLastCalledWith(
           notice.contentId ? 'Live title' : notice.subject,
           notice.contentId ? 'live reason' : 'chain reason',
         );
@@ -340,7 +347,7 @@ describe('SummaryGenerationService', () => {
         (
           noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
         ).mockResolvedValue('reason');
-        (aiSummaryService.summarizeProposal as jest.Mock).mockRejectedValue(
+        (aiSummaryService.summarizeWithOutcome as jest.Mock).mockRejectedValue(
           'provider rejected',
         );
         await expect(service.generateSummaryForNotice(notice)).resolves.toEqual(
@@ -380,9 +387,10 @@ describe('SummaryGenerationService', () => {
       (
         noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
       ).mockResolvedValue('제네시스 이후 보정된 제안이유');
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '변경 체인 기반 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '변경 체인 기반 요약',
+      });
 
       const result = await service.generateSummaryForNotice(
         mockNoticeWithoutContentId,
@@ -392,7 +400,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: '변경 체인 기반 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalledWith(
         '컨텐츠 ID 없는 입법예고',
         '제네시스 이후 보정된 제안이유',
       );
@@ -415,7 +423,7 @@ describe('SummaryGenerationService', () => {
       expect(
         noticeArchiveService.getLatestProposalReasonForNotice,
       ).toHaveBeenCalledWith(mockNotice.num);
-      expect(aiSummaryService.summarizeProposal).not.toHaveBeenCalled();
+      expect(aiSummaryService.summarizeWithOutcome).not.toHaveBeenCalled();
     });
 
     it('should summarize a contentId row from the change chain when the content payload has no proposalReason', async () => {
@@ -427,9 +435,10 @@ describe('SummaryGenerationService', () => {
       (
         noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
       ).mockResolvedValue('LIKMS 복구 제안이유');
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '체인 기반 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '체인 기반 요약',
+      });
 
       const result = await service.generateSummaryForNotice(mockNotice);
 
@@ -437,7 +446,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: '체인 기반 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalledWith(
         'Test Title',
         'LIKMS 복구 제안이유',
       );
@@ -449,9 +458,10 @@ describe('SummaryGenerationService', () => {
         title: 'Test Title',
         proposalReason: '',
       });
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '회수 경로 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '회수 경로 요약',
+      });
 
       const result = await service.generateSummaryForNotice({
         ...mockNotice,
@@ -462,7 +472,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: '회수 경로 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalledWith(
         'Test Title',
         '회수된 제안이유',
       );
@@ -477,9 +487,10 @@ describe('SummaryGenerationService', () => {
       (
         noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
       ).mockResolvedValue('체인에서 회수한 제안이유');
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '제목 대체 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '제목 대체 요약',
+      });
 
       const result = await service.generateSummaryForNotice(mockNotice);
 
@@ -487,7 +498,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: '제목 대체 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalledWith(
         mockNotice.subject,
         '체인에서 회수한 제안이유',
       );
@@ -499,9 +510,10 @@ describe('SummaryGenerationService', () => {
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(
-        '성공적인 요약',
-      );
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'accepted',
+        summary: '성공적인 요약',
+      });
 
       const result = await service.generateSummaryForNotice(mockNotice);
 
@@ -509,7 +521,7 @@ describe('SummaryGenerationService', () => {
         aiSummary: '성공적인 요약',
         aiSummaryStatus: 'ready',
       });
-      expect(aiSummaryService.summarizeProposal).toHaveBeenCalledWith(
+      expect(aiSummaryService.summarizeWithOutcome).toHaveBeenCalledWith(
         'Test Title',
         'Test Proposal Reason',
       );
@@ -539,7 +551,10 @@ describe('SummaryGenerationService', () => {
         title: 'Test Title',
         proposalReason: 'Test Proposal Reason',
       });
-      (aiSummaryService.summarizeProposal as jest.Mock).mockResolvedValue(null);
+      (aiSummaryService.summarizeWithOutcome as jest.Mock).mockResolvedValue({
+        status: 'unavailable',
+        summary: null,
+      });
 
       const result = await service.generateSummaryForNotice(mockNotice);
 

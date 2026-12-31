@@ -1,3 +1,4 @@
+import { CacheModule } from '@nestjs/cache-manager';
 import { Test, TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { ConfigModule } from '@nestjs/config';
@@ -76,6 +77,7 @@ describe('AiSummaryService (e2e)', () => {
     async () => {
       moduleRef = await Test.createTestingModule({
         imports: [
+          CacheModule.register({ isGlobal: true }),
           ConfigModule.forRoot({
             isGlobal: true,
             load: [appConfig],

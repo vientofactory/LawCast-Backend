@@ -50,7 +50,7 @@ export class OllamaClientService {
   );
   private readonly client: AxiosInstance | null;
   private readonly enabled: boolean;
-  private readonly model: string;
+  readonly model: string;
   private readonly healthCacheTtlMs = 30000;
 
   private healthStatus: OllamaHealthStatus = AIHealthStatus.Unknown;
