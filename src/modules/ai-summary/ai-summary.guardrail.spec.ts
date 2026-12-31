@@ -254,3 +254,67 @@ describe('Evidence preparation and bounded retry', () => {
     ).toBe('rejected');
   });
 });
+
+describe('Qualified groups in proposal evidence', () => {
+  const group = '온라인 동영상 서비스를 제공하는 부가통신사업자';
+  const subset = '광고의 게시로 경제적 이익을 얻는 사업자에게도';
+  const duty = '일정 비율 이상의 비상업적 공익광고 게시 의무를 부과';
+  const source = `이에 ${group} 중 ${subset} ${duty}함으로써 매체 간 규제 형평성을 제고하고 이용자의 알 권리와 공익 증진에 기여하려는 것임`;
+
+  function check(reason: string, summary: string) {
+    const input = prepareAiSummary('title', reason);
+    if (input.status !== 'ready') throw new Error('Expected eligible evidence');
+    const passageId = input.prepared.candidates[0].id;
+    const raw = JSON.stringify({ passageId, summary });
+    return [
+      input.prepared,
+      prepareAiSummaryRetry(input.prepared, passageId),
+    ].map((prepared) => validateAiSummaryOutput(raw, prepared).status);
+  }
+
+  it.each([
+    '사업자에게도',
+    '온라인 동영상 서비스를 제공하는 사업자에게도',
+    `${group} 중 사업자에게도`,
+    `${group} 중 경제적 이익을 얻는 사업자에게도`,
+    `부가통신사업자 중 ${subset}`,
+    `${group} 중 ${subset.replace('에게도', '에게')}`,
+  ])(
+    'rejects an incomplete obligation scope on both attempts: %s',
+    (target) => {
+      expect(check(source, `${target} ${duty}한다.`)).toEqual([
+        'rejected',
+        'rejected',
+      ]);
+    },
+  );
+
+  it.each(['중', '중에서', '가운데'])(
+    'preserves the whole group and restriction with %s',
+    (marker) => {
+      const reason = source.replace(' 중 ', ` ${marker} `);
+      expect(
+        check(reason, `${group} ${marker} ${subset} ${duty}한다.`),
+      ).toEqual(['accepted', 'accepted']);
+      expect(check(reason, `사업자에게도 ${duty}한다.`)).toEqual([
+        'rejected',
+        'rejected',
+      ]);
+    },
+  );
+
+  it('preserves a restricted object without a recipient particle', () => {
+    const reason =
+      '이에 사업자 중 광고 수익을 얻는 사업자를 지원 대상에 추가하려는 것임';
+    expect(check(reason, '사업자를 지원 대상에 추가한다.')).toEqual([
+      'rejected',
+      'rejected',
+    ]);
+    expect(
+      check(
+        reason,
+        '사업자 중 광고 수익을 얻는 사업자를 지원 대상에 추가한다.',
+      ),
+    ).toEqual(['accepted', 'accepted']);
+  });
+});

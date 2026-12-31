@@ -13,6 +13,7 @@ const PROTECTED =
 // Preserve risk triggers, delegated restrictions and purpose-limited subjects together.
 const PROTECTED_SCOPE =
   /(?:(?:[가-힣]+ ){1,3}인한 )?(?:[가-힣]+[이가] 발생(?:하였|했)거나 )?(?:[가-힣]+ )?(?:우려|위험)[가이] 있는 [가-힣]+|(?:[가-힣]+(?:령|규칙|조례)으로 정하는 )?[가-힣]+에 해당하는 [가-힣]+|(?:[가-힣]+ )?[가-힣]+에 필요한 [가-힣]+|[가-힣]+ 등의 [가-힣]+기관/g;
+const GROUP_BOUNDARY = /\s(?:중|가운데)(?:에서(?:도)?|에는|에|의)?\s/;
 const ACTION =
   /추가|신설|폐지|철회|제외|확대|축소|상향|하향|완화|강화|연장|단축|부과|허용|금지|면제|지급|공제|감면|포함|삭제|취소|설치|지정|도입|위탁|공개|제출|부여|변경|조정|의무화|규정|명시|마련|적용/g;
 
@@ -41,6 +42,20 @@ function terms(text: string): string[] {
             ),
     )
     .filter((word) => word.length > 0);
+}
+
+// Keep the population, restrictions and target together. A recipient particle
+// inside a relative clause does not necessarily mark the end of the group.
+function groupScope(text: string): string {
+  if (!GROUP_BOUNDARY.test(text)) return '';
+  const normalized = text.replaceAll('ㆍ', '·').replace(/\s+/g, ' ');
+  const tail = normalized.split(GROUP_BOUNDARY).at(-1)!;
+  const action = Array.from(tail.matchAll(ACTION)).at(-1);
+  if (!action) return declarativeEnding(normalized);
+  return normalized.slice(
+    0,
+    normalized.length - tail.length + action.index + action[0].length,
+  );
 }
 
 // Only isolate a contrast when the missing action is explicit and self-contained.
@@ -76,6 +91,11 @@ function proposalClause(source: string): string {
 
 // A goal after a complete legal operation is context, not a second policy claim.
 export function actionEvidence(source: string): string {
+  const action = extractAction(source);
+  return groupScope(source) === groupScope(action) ? action : source;
+}
+
+function extractAction(source: string): string {
   const clause = proposalClause(source);
   const activation = clause.match(
     /^(.+(?:확대|축소|신설|도입))하고, [가-힣 ]+ 활성화하려는 것임[.]?$/,
@@ -134,7 +154,12 @@ export function retrySentence(source: string): string | null {
     )
   )
     return null;
-  const sentence = compact
+  const sentence = declarativeEnding(compact);
+  return acceptsDraft(source, sentence) ? sentence : null;
+}
+
+function declarativeEnding(text: string): string {
+  return text
     .replace(/것으로 보려는 것임[.]?$/, '것으로 본다.')
     .replace(/도록하려는 것임[.]?$/, '도록 한다.')
     .replace(/근거를 만들고자 함[.]?$/, '근거를 만든다.')
@@ -145,7 +170,6 @@ export function retrySentence(source: string): string | null {
     .replace(/(?:하도록|수 있도록)\s*함[.]?$/, (m) =>
       m.replace(/\s*함[.]?$/, ' 한다.'),
     );
-  return acceptsDraft(source, sentence) ? sentence : null;
 }
 
 /** Validate the draft itself. Never substitute a server-generated sentence. */
@@ -168,6 +192,7 @@ export function acceptsDraft(source: string, draft: string): boolean {
     return false;
   // Background before a contrast is not evidence of the proposed change.
   const policy = actionEvidence(source);
+  if (groupScope(source) !== groupScope(draft)) return false;
   if (
     (source.match(PROTECTED_SCOPE) ?? []).join('|') !==
     (draft.match(PROTECTED_SCOPE) ?? []).join('|')
