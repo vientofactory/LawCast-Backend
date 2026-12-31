@@ -2,7 +2,8 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { CacheModule } from '@nestjs/cache-manager';
+import type { Cache } from 'cache-manager';
+import { CACHE_MANAGER, CacheModule } from '@nestjs/cache-manager';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { AiSummaryModule } from '../modules/ai-summary/ai-summary.module';
@@ -28,8 +29,11 @@ describe('Summary retry policy through the crawler and Ollama HTTP boundary', ()
   let app: TestingModule;
   let server: ReturnType<typeof createServer>;
   let calls: number;
+  const getContent =
+    jest.fn<() => Promise<{ title: string; proposalReason: string }>>();
   async function start(responses: (string | number)[]) {
     calls = 0;
+    getContent.mockReset();
     server = createServer((req, res) => {
       req.resume();
       if (req.url !== '/api/generate') {
@@ -67,7 +71,7 @@ describe('Summary retry policy through the crawler and Ollama HTTP boundary', ()
       ],
       providers: [
         SummaryGenerationService,
-        { provide: CrawlingCoreService, useValue: {} },
+        { provide: CrawlingCoreService, useValue: { getContent } },
         { provide: NoticeArchiveService, useValue: {} },
       ],
     }).compile();
@@ -94,6 +98,9 @@ describe('Summary retry policy through the crawler and Ollama HTTP boundary', ()
       ).toBe('not_supported');
     }
     expect(calls).toBe(0);
+    expect(
+      (await app.get(AiSummaryService).getMetrics()).summary,
+    ).toMatchObject({ inputBlocked: 3, outputRejected: 0, transportFailed: 0 });
   });
   it('coalesces overlapping requests, defers rejection and admits changed evidence', async () => {
     const run = await start([
@@ -128,6 +135,66 @@ describe('Summary retry policy through the crawler and Ollama HTTP boundary', ()
     expect(
       (await app.get(AiSummaryService).getMetrics()).summary,
     ).toMatchObject({ total: 3, success: 2, failed: 1 });
+  });
+  it('keeps retry deadlines when shared cache reads and writes fail', async () => {
+    const run = await start([503, 503, 'bad', 'bad', valid]);
+    const cache = app.get<Cache>(CACHE_MANAGER);
+    jest.spyOn(cache, 'get').mockRejectedValue(new Error('Redis unavailable'));
+    jest.spyOn(cache, 'set').mockRejectedValue(new Error('Redis unavailable'));
+    let now = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const other = { ...notice, subject: '다른 의안' };
+    await run();
+    await run();
+    expect(calls).toBe(1);
+    now += 300000;
+    await run();
+    now += 300000;
+    await run();
+    expect(calls).toBe(2);
+    expect((await run(other)).aiSummaryStatus).toBe('not_supported');
+    await run(other);
+    expect(calls).toBe(4);
+    now += 1500000;
+    expect((await run()).aiSummaryStatus).toBe('ready');
+    expect(calls).toBe(5);
+    expect(
+      (await app.get(AiSummaryService).getMetrics()).summary,
+    ).toMatchObject({
+      inputBlocked: 0,
+      outputRejected: 1,
+      transportFailed: 2,
+      retryDeferred: 3,
+    });
+  });
+  it('skips a repeated live fetch until expiry but refreshes a changed snapshot', async () => {
+    const run = await start([
+      503,
+      'bad',
+      'bad',
+      '{"passageId":1,"summary":"지원 대상을 축소한다."}',
+    ]);
+    let now = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const row = { ...notice, contentId: 'pal-1' };
+    getContent.mockResolvedValue({
+      title: 'live',
+      proposalReason: notice.proposalReason!,
+    });
+    expect((await run(row)).aiSummaryStatus).toBe('unavailable');
+    expect((await run(row)).aiSummaryStatus).toBe('unavailable');
+    expect(getContent).toHaveBeenCalledTimes(1);
+    now += 300000;
+    expect((await run(row)).aiSummaryStatus).toBe('not_supported');
+    expect((await run(row)).aiSummaryStatus).toBe('not_supported');
+    expect(getContent).toHaveBeenCalledTimes(2);
+    const proposalReason = '이에 지원 대상을 축소하려는 것임.';
+    getContent.mockResolvedValue({ title: 'live', proposalReason });
+    expect((await run({ ...row, proposalReason })).aiSummaryStatus).toBe(
+      'ready',
+    );
+    expect(getContent).toHaveBeenCalledTimes(3);
+    expect(calls).toBe(4);
   });
   it('backs off HTTP failures across passes, caps the delay and resets after recovery', async () => {
     const run = await start([503, 503, 503, 503, 503, valid, 503, valid]);

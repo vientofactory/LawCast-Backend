@@ -58,6 +58,25 @@ function groupScope(text: string): string {
   );
 }
 
+// A short suffix such as "행위를 한 경우" cannot identify the triggering act.
+// Preserve the entire operative prefix through the last condition, including
+// its subject, severity, exceptions and the event starting a time period.
+function conditionPrefix(text: string): string {
+  const boundary =
+    /(?:경우(?:에는|에만|에|만|로)?|때에는|(?<!제)한(?:하여|해)|한정하여|에 한정해|범위를 넘어|시점부터|날부터|때부터|때까지|관련하여)(?=[\s,.)]|$)/g;
+  let end = 0;
+  for (const match of text.matchAll(boundary))
+    end = match.index + match[0].length;
+  return text.slice(0, end).replaceAll('ㆍ', '·').replace(/\s+/g, ' ').trim();
+}
+
+function preservesScope(source: string, candidate: string): boolean {
+  return (
+    groupScope(source) === groupScope(candidate) &&
+    conditionPrefix(source) === conditionPrefix(candidate)
+  );
+}
+
 // Only isolate a contrast when the missing action is explicit and self-contained.
 function proposalClause(source: string): string {
   if (source.match(PROTECTED_SCOPE)) return source;
@@ -92,7 +111,7 @@ function proposalClause(source: string): string {
 // A goal after a complete legal operation is context, not a second policy claim.
 export function actionEvidence(source: string): string {
   const action = extractAction(source);
-  return groupScope(source) === groupScope(action) ? action : source;
+  return preservesScope(source, action) ? action : source;
 }
 
 function extractAction(source: string): string {
@@ -192,7 +211,7 @@ export function acceptsDraft(source: string, draft: string): boolean {
     return false;
   // Background before a contrast is not evidence of the proposed change.
   const policy = actionEvidence(source);
-  if (groupScope(source) !== groupScope(draft)) return false;
+  if (!preservesScope(source, draft)) return false;
   if (
     (source.match(PROTECTED_SCOPE) ?? []).join('|') !==
     (draft.match(PROTECTED_SCOPE) ?? []).join('|')
@@ -237,7 +256,7 @@ export function acceptsDraft(source: string, draft: string): boolean {
   if (anchors(policy) !== anchors(draft)) return false;
   // Keep explicit recipients, responsible parties and condition phrases attached.
   for (const match of policy.matchAll(
-    /((?:[가-힣]{2,}에게|[가-힣]*(?:장관|기관|법원|사업자|공단|위원회|자치단체|정부)[이가])|(?:\S+\s+){1,3}(?:경우|한하여|때에는|한해))(?=\s|[,.)]|$)/g,
+    /([가-힣]{2,}에게|[가-힣]*(?:장관|기관|법원|사업자|공단|위원회|자치단체|정부)[이가])(?=\s|[,.)]|$)/g,
   )) {
     if (!draft.includes(match[1])) return false;
   }

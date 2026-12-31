@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { type ITableData } from 'pal-crawl';
 import { APP_CONSTANTS } from '../../config/app.config';
@@ -24,6 +25,12 @@ export class SummaryGenerationService {
   private readonly logger = LoggerUtils.getContextLogger(
     SummaryGenerationService.name,
   );
+  // A live title can differ from the list title. Associate the returned deadline
+  // with the list snapshot, never with a notice number alone.
+  private readonly deferredSources = new Map<
+    number,
+    { fingerprint: string; retryAt: number; status: AISummaryStatus }
+  >();
   private readonly LOG_PREFIX = {
     OLLAMA: '[Ollama]',
   };
@@ -230,6 +237,22 @@ export class SummaryGenerationService {
       }
     }
 
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          notice.contentId,
+          notice.subject,
+          (notice as CachedNotice).proposalReason?.trim() ?? '',
+        ]),
+      )
+      .digest('hex');
+    const cached = this.deferredSources.get(notice.num);
+    if (cached) {
+      if (cached.fingerprint === fingerprint && cached.retryAt > Date.now()) {
+        return { aiSummary: null, aiSummaryStatus: cached.status };
+      }
+      this.deferredSources.delete(notice.num);
+    }
     try {
       const content = await this.crawlingCoreService.getContent(
         notice.contentId,
@@ -273,6 +296,7 @@ export class SummaryGenerationService {
           phase,
           progressLabel,
           identity: `contentId=${notice.contentId}`,
+          source: { num: notice.num, fingerprint },
         },
       );
     } catch (error) {
@@ -304,25 +328,37 @@ export class SummaryGenerationService {
       phase: string;
       progressLabel: string;
       identity: string;
+      source?: { num: number; fingerprint: string };
     },
   ): Promise<{ aiSummary: string | null; aiSummaryStatus: AISummaryStatus }> {
-    const { summary, status } =
-      await this.aiSummaryService.summarizeWithOutcome(title, proposalReason);
+    const result = await this.aiSummaryService.summarizeWithOutcome(
+      title,
+      proposalReason,
+    );
+    const { summary, status } = result;
     if (context.logOllamaActivity) {
       this.logOllama(
         `Response summary ${context.progressLabel} (${context.identity}, success=${!!summary})`,
         context.phase,
       );
     }
-    return {
-      aiSummary: summary,
-      aiSummaryStatus:
-        status === 'accepted'
-          ? AI_SUMMARY_STATUS.READY
-          : status === 'unavailable'
-            ? AI_SUMMARY_STATUS.UNAVAILABLE
-            : AI_SUMMARY_STATUS.NOT_SUPPORTED,
-    };
+    const aiSummaryStatus =
+      status === 'accepted'
+        ? AI_SUMMARY_STATUS.READY
+        : status === 'unavailable'
+          ? AI_SUMMARY_STATUS.UNAVAILABLE
+          : AI_SUMMARY_STATUS.NOT_SUPPORTED;
+    if (context.source && result.status !== 'accepted' && result.retryAt) {
+      if (this.deferredSources.size >= APP_CONSTANTS.CACHE.MAX_SIZE) {
+        this.deferredSources.delete(this.deferredSources.keys().next().value!);
+      }
+      this.deferredSources.set(context.source.num, {
+        fingerprint: context.source.fingerprint,
+        retryAt: result.retryAt,
+        status: aiSummaryStatus,
+      });
+    }
+    return { aiSummary: summary, aiSummaryStatus };
   }
 
   /**

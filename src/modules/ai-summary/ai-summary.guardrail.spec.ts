@@ -318,3 +318,78 @@ describe('Qualified groups in proposal evidence', () => {
     ).toEqual(['accepted', 'accepted']);
   });
 });
+
+describe('Full operative conditions and effective dates', () => {
+  it.each([
+    {
+      id: 2216899,
+      source:
+        '성범죄 관련 죄를 범하여 100만원 이상의 벌금형을 선고받은지 3년이 지나지 않은 사람은 의료인 자격을 제한하여 의료인의 윤리의식을 제고하고자 함',
+      summary:
+        '성범죄 관련 죄를 범하여 100만원 이상의 벌금형을 선고받은지 3년이 지나지 않은 사람은 의료인 자격을 제한한다.',
+      cuts: ['100만원 이상의 '],
+    },
+    {
+      id: 2208135,
+      source:
+        '교원이 중대한 신체적ㆍ정신적 질환으로 학생 보호 및 교육에 지장을 초래하는 경우 교장은 이를 지체 없이 교육감에게 보고해야 한다고 규정하여 학생과 교사 모두를 보호하고 공교육의 신뢰성을 높이고자 함',
+      summary:
+        '교원이 중대한 신체적ㆍ정신적 질환으로 학생 보호 및 교육에 지장을 초래하는 경우 교장은 이를 지체 없이 교육감에게 보고해야 한다고 규정한다.',
+      cuts: ['중대한 ', '신체적ㆍ정신적 '],
+    },
+    {
+      id: 2219449,
+      source:
+        '사립학교 교원이 시험문제 유출 및 성적 조작 등 학생성적 관련 비위 행위와 학생 선발과정의 공정성을 해치는 행위를 한 경우에는 국립학교ㆍ공립학교 교원의 징계기준 등을 준용하도록 함으로써, 교육 전반에 대한 공정성과 신뢰성을 제고하려는 것임',
+      summary:
+        '사립학교 교원이 시험문제 유출 및 성적 조작 등 학생성적 관련 비위 행위와 학생 선발과정의 공정성을 해치는 행위를 한 경우에는 국립학교ㆍ공립학교 교원의 징계기준 등을 준용하도록 한다.',
+      cuts: ['학생 선발과정의 '],
+    },
+    {
+      id: 2219731,
+      source:
+        '피고인 또는 변호인이 고의 또는 과실로 법령이나 법원의 판결ㆍ결정, 헌법재판소의 결정 등과 관련하여 존재하지 아니하는 것을 인용하거나 그 주요 내용을 허위로 인용한 경우에는 법원이 결정으로 500만 원 이하의 과태료를 부과할 수 있도록 하고자 함.',
+      summary:
+        '피고인 또는 변호인이 고의 또는 과실로 법령이나 법원의 판결ㆍ결정, 헌법재판소의 결정 등과 관련하여 존재하지 아니하는 것을 인용하거나 그 주요 내용을 허위로 인용한 경우에는 법원이 결정으로 500만 원 이하의 과태료를 부과할 수 있도록 한다.',
+      cuts: ['법령이나 법원의 판결ㆍ결정, 헌법재판소의 결정 등과 관련하여 '],
+    },
+    {
+      id: 2205815,
+      source:
+        '대중문화예술사업자 등 대중문화예술산업 종사자가 지위 또는 관계 등의 우위를 이용하여 업무 또는 계약상 적정범위를 넘어 다른 대중문화예술산업 종사자에게 신체적ㆍ정신적 고통을 주거나 업무 환경 등을 악화시키는 행위를 금지하여 대중문화예술산업 종사자의 권익 보호 및 건전한 대중문화예술산업 환경 조성에 기여하려는 것임',
+      summary:
+        '대중문화예술사업자 등 대중문화예술산업 종사자가 지위 또는 관계 등의 우위를 이용하여 업무 또는 계약상 적정범위를 넘어 다른 대중문화예술산업 종사자에게 신체적ㆍ정신적 고통을 주거나 업무 환경 등을 악화시키는 행위를 금지한다.',
+      cuts: ['적정범위를 넘어 '],
+    },
+    {
+      id: 2206388,
+      source:
+        '탄핵소추 의결을 받은 시점부터 헌법재판소의 탄핵심판이 있을 때까지 보수 지급을 정지하고자 함',
+      summary:
+        '탄핵소추 의결을 받은 시점부터 헌법재판소의 탄핵심판이 있을 때까지 보수 지급을 정지한다.',
+      cuts: ['탄핵소추 의결을 받은 '],
+    },
+  ])(
+    'retains every limiting clause for bill $id',
+    ({ source, summary, cuts }) => {
+      const result = prepareAiSummary('title', '이에 ' + source);
+      if (result.status !== 'ready') throw new Error('Missing source');
+      const passageId = result.prepared.candidates[0].id;
+      for (const prepared of [
+        result.prepared,
+        prepareAiSummaryRetry(result.prepared, passageId),
+      ]) {
+        const check = (text: string) =>
+          validateAiSummaryOutput(
+            JSON.stringify({ passageId, summary: text }),
+            prepared,
+          ).status;
+        expect(check(summary)).toBe('accepted');
+        for (const cut of cuts) {
+          expect(summary).toContain(cut);
+          expect(check(summary.replace(cut, ''))).toBe('rejected');
+        }
+      }
+    },
+  );
+});

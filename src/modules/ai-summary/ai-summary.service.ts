@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { APP_CONSTANTS } from '../../config/app.config';
 import { CacheService } from '../cache/cache.service';
 import { Injectable } from '@nestjs/common';
 import { LoggerUtils } from '../../utils/logger.utils';
@@ -23,6 +24,10 @@ export interface AiSummaryRuntimeMetrics extends OllamaRuntimeMetrics {
     success: number;
     failed: number;
     skipped: number;
+    inputBlocked: number;
+    outputRejected: number;
+    transportFailed: number;
+    retryDeferred: number;
     successRate: number;
     lastLatencyMs: number | null;
     lastSuccessAt: string | null;
@@ -33,7 +38,11 @@ export interface AiSummaryRuntimeMetrics extends OllamaRuntimeMetrics {
 
 export type SummaryOutcome =
   | { status: 'accepted'; summary: string }
-  | { status: 'blocked' | 'rejected' | 'unavailable'; summary: null };
+  | {
+      status: 'blocked' | 'rejected' | 'unavailable';
+      summary: null;
+      retryAt?: number;
+    };
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -51,6 +60,12 @@ export class AiSummaryService {
   private summarySuccess = 0;
   private summaryFailed = 0;
   private summarySkipped = 0;
+  private inputBlocked = 0;
+  private outputRejected = 0;
+  private transportFailed = 0;
+  private retryDeferred = 0;
+  // Keep only hashes and deadlines; Redis may return a miss on connection loss.
+  private readonly localRetries = new Map<string, RetryState>();
   private lastSummaryLatencyMs: number | null = null;
   private lastSummarySuccessAt: Date | null = null;
   private lastSummaryFailureAt: Date | null = null;
@@ -85,6 +100,7 @@ export class AiSummaryService {
     }
     const input = prepareAiSummary(title, proposalReason);
     if (input.status === 'blocked') {
+      this.inputBlocked++;
       this.summarySkipped += 1;
       return { status: 'blocked', summary: null };
     }
@@ -111,18 +127,40 @@ export class AiSummaryService {
     }
   }
 
+  private remember(key: string, state: RetryState): void {
+    this.localRetries.delete(key);
+    if (this.localRetries.size >= APP_CONSTANTS.CACHE.MAX_SIZE) {
+      this.localRetries.delete(this.localRetries.keys().next().value!);
+    }
+    this.localRetries.set(key, state);
+  }
+
   private async runEligible(
     key: string,
     prepared: PreparedAiSummary,
   ): Promise<SummaryOutcome> {
-    const prior = await this.cache.getObject<RetryState>(key);
+    let prior = this.localRetries.get(key);
+    if (!prior || prior.retryAt <= Date.now()) {
+      const shared = await this.cache.getObject<RetryState>(key);
+      if (shared && (!prior || shared.retryAt >= prior.retryAt)) {
+        prior = shared;
+        this.remember(key, shared);
+      } else if (prior && prior.retryAt + DAY <= Date.now()) {
+        this.localRetries.delete(key);
+        prior = undefined;
+      }
+    }
     if (prior && prior.retryAt > Date.now()) {
       this.summarySkipped++;
-      return { status: prior.status, summary: null };
+      this.retryDeferred++;
+      return { status: prior.status, summary: null, retryAt: prior.retryAt };
     }
     const result = await this.generate(prepared);
     if (result.status === 'accepted') {
-      if (prior) await this.cache.deleteKey(key);
+      if (prior) {
+        this.localRetries.delete(key);
+        await this.cache.deleteKey(key);
+      }
     } else if (
       result.status === 'rejected' ||
       result.status === 'unavailable'
@@ -134,11 +172,14 @@ export class AiSummaryService {
       const delay =
         result.status === 'rejected' ? DAY : TRANSPORT_DELAYS[failures - 1];
       // Keep the count beyond the cooldown so a later scheduler pass backs off.
-      await this.cache.setObject<RetryState>(
-        key,
-        { status: result.status, failures, retryAt: Date.now() + delay },
-        delay + DAY,
-      );
+      const state = {
+        status: result.status,
+        failures,
+        retryAt: Date.now() + delay,
+      };
+      this.remember(key, state);
+      await this.cache.setObject<RetryState>(key, state, delay + DAY);
+      return { ...result, retryAt: state.retryAt };
     }
     return result;
   }
@@ -174,10 +215,12 @@ export class AiSummaryService {
       this.lastSummaryLatencyMs = Date.now() - startedAt;
       this.summaryFailed += 1;
       this.lastSummaryFailureAt = new Date();
+      this.outputRejected++;
       this.lastSummaryError = 'Summary rejected by output guard';
       this.logger.warn(this.lastSummaryError);
       return { status: 'rejected', summary: null };
     } catch (error) {
+      this.transportFailed++;
       this.summaryFailed += 1;
       this.lastSummaryFailureAt = new Date();
       this.lastSummaryError =
@@ -200,6 +243,10 @@ export class AiSummaryService {
         success: this.summarySuccess,
         failed: this.summaryFailed,
         skipped: this.summarySkipped,
+        inputBlocked: this.inputBlocked,
+        outputRejected: this.outputRejected,
+        transportFailed: this.transportFailed,
+        retryDeferred: this.retryDeferred,
         successRate:
           this.summaryTotal > 0
             ? Number(
