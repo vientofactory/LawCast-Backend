@@ -1,3 +1,7 @@
+import {
+  resolveArchiveReason,
+  rememberReasonOrigin,
+} from '../crawling/proposal-reason-capture';
 import { NoticeArchiveArtifactCandidateReader } from './notice-archive-artifact-candidate.reader';
 import { NoticeArchiveReader } from './notice-archive.reader';
 import { setTimeout as yieldAfterMetadataWrite } from 'node:timers/promises';
@@ -69,8 +73,8 @@ import {
 } from '../../utils/source-deletion-detection.utils';
 import { isNsmCrawlerEnabled } from '../../utils/crawler-activation.utils';
 import {
-  canonicalizeProposalReason,
-  canonicalizeProposalReasonForComparison,
+  nonemptyReason,
+  reasonWriteVersion,
 } from '../../utils/proposal-reason.utils';
 import {
   recoverCompetentAuthorityName,
@@ -581,7 +585,7 @@ export class NoticeArchiveService {
 
       if (typeof raw === 'string') {
         if (fieldPath === 'proposalReason') {
-          return canonicalizeProposalReason(raw);
+          return nonemptyReason(raw);
         }
         const normalized = raw.replace(/\s+/g, ' ').trim();
         return normalized.length > 0 ? normalized : null;
@@ -604,8 +608,8 @@ export class NoticeArchiveService {
     };
 
     const fallbackProposalReason =
-      canonicalizeProposalReason(baselineText('proposalReason')) ??
-      canonicalizeProposalReason(beforeRow?.proposalReason) ??
+      baselineText('proposalReason') ??
+      nonemptyReason(beforeRow?.proposalReason) ??
       null;
     const fallbackBillNumber =
       this.normalizeStableId(baselineText('billNumber')) ??
@@ -630,14 +634,10 @@ export class NoticeArchiveService {
     const isNsmRecrawlAfterPalUpgrade =
       existing && normalizedContentId === null && fallbackContentId !== null;
 
-    const resolvedProposalReason = this.preferIncomingTrackedValue(
+    const resolvedProposalReason = resolveArchiveReason(
+      notice.num,
       isNsmRecrawlAfterPalUpgrade ? null : originalContent.proposalReason,
       fallbackProposalReason,
-      {
-        preserveExistingWhenIncomingNull: existing,
-        normalizeText: true,
-        normalizeTextValue: canonicalizeProposalReason,
-      },
     );
 
     const resolvedContentBillNumber = this.preferIncomingTrackedValue(
@@ -2335,8 +2335,7 @@ export class NoticeArchiveService {
 
     const latestProposalReason =
       await this.getLatestProposalReasonForNotice(noticeNum);
-    const normalizedLatestProposalReason =
-      canonicalizeProposalReason(latestProposalReason);
+    const normalizedLatestProposalReason = nonemptyReason(latestProposalReason);
 
     // Keep chain-head proposalReason as baseline to avoid stale-row re-emission
     // when repair callers only mock latest-field reads.
@@ -2349,14 +2348,10 @@ export class NoticeArchiveService {
       return typeof value === 'string' ? value : null;
     };
 
-    const resolvedProposalReason = this.preferIncomingTrackedValue(
+    const resolvedProposalReason = resolveArchiveReason(
+      noticeNum,
       payload.proposalReason,
       beforeText('proposalReason'),
-      {
-        preserveExistingWhenIncomingNull: true,
-        normalizeText: true,
-        normalizeTextValue: canonicalizeProposalReason,
-      },
     );
 
     const resolvedBillNumber = this.preferIncomingTrackedValue(
@@ -2461,8 +2456,7 @@ export class NoticeArchiveService {
     noticeNum: number,
     proposalReason: string,
   ): Promise<void> {
-    const resolvedProposalReason = canonicalizeProposalReason(proposalReason);
-    if (!resolvedProposalReason) {
+    if (!nonemptyReason(proposalReason)) {
       return;
     }
 
@@ -2481,7 +2475,7 @@ export class NoticeArchiveService {
 
     // Chain head wins over the (possibly stale) archive column so a repair
     // appended by a concurrent run is never replayed from a blank baseline.
-    const latestProposalReason = canonicalizeProposalReason(
+    const latestProposalReason = nonemptyReason(
       await this.getLatestProposalReasonForNotice(noticeNum),
     );
     if (latestProposalReason !== null) {
@@ -2492,13 +2486,12 @@ export class NoticeArchiveService {
       typeof beforeSnapshot.proposalReason === 'string'
         ? beforeSnapshot.proposalReason
         : null;
-    if (
-      canonicalizeProposalReasonForComparison(baselineProposalReason) ===
-      canonicalizeProposalReasonForComparison(resolvedProposalReason)
-    ) {
-      return;
-    }
-
+    const resolvedProposalReason = resolveArchiveReason(
+      noticeNum,
+      proposalReason,
+      baselineProposalReason,
+    );
+    if (resolvedProposalReason === baselineProposalReason) return;
     await this.appendExplicitEventWithDiff({
       noticeNum,
       source: NoticeChangeSource.ARCHIVE_UPDATE_LIKMS_PROPOSAL_REASON,
@@ -2647,19 +2640,21 @@ export class NoticeArchiveService {
       const afterSnapshot = this.buildTrackedSnapshot(afterRow);
       if (!afterSnapshot) return;
 
+      const version = reasonWriteVersion();
       const canonicalBeforeSnapshot = canonicalizeChangeSnapshotForSource(
         source,
-        2,
+        version,
         beforeSnapshot,
       );
       const canonicalAfterSnapshot = canonicalizeChangeSnapshotForSource(
         source,
-        2,
+        version,
         afterSnapshot,
       );
 
       const built = this.changeTrackingService.buildDiffEvent({
         noticeNum,
+        canonVersion: version,
         beforeSnapshot: canonicalBeforeSnapshot,
         afterSnapshot: canonicalAfterSnapshot ?? afterSnapshot,
         source,
@@ -2895,6 +2890,7 @@ export class NoticeArchiveService {
     noticeNum: number,
     beforeRow: TrackedArchiveRow | null,
   ): Promise<Record<string, unknown> | null> {
+    rememberReasonOrigin(noticeNum);
     const baseSnapshot = this.buildTrackedSnapshot(beforeRow);
 
     if (!this.changeTrackingService || !baseSnapshot) {
@@ -2908,6 +2904,7 @@ export class NoticeArchiveService {
         );
 
       if (timeline.length === 0) {
+        rememberReasonOrigin(noticeNum, 1);
         return baseSnapshot;
       }
 
@@ -2916,11 +2913,14 @@ export class NoticeArchiveService {
         (left, right) => left.eventHeight - right.eventHeight,
       );
 
+      let reasonOrigin: (typeof eventsAsc)[number] | undefined;
       for (const event of eventsAsc) {
         for (const detail of event.details) {
           latestByField.set(detail.fieldPath, detail.afterValue);
+          if (detail.fieldPath === 'proposalReason') reasonOrigin = event;
         }
       }
+      rememberReasonOrigin(noticeNum, reasonOrigin?.canonVersion ?? 1);
 
       const merged = { ...baseSnapshot };
       for (const fieldPath of DEFAULT_TRACKED_FIELDS) {
@@ -2954,8 +2954,10 @@ export class NoticeArchiveService {
       return;
     }
 
+    const version = reasonWriteVersion();
     const built = this.changeTrackingService.buildDiffEvent({
       noticeNum: input.noticeNum,
+      canonVersion: version,
       beforeSnapshot: input.beforeSnapshot,
       afterSnapshot: input.afterSnapshot,
       source: input.source,

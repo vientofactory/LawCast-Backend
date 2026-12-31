@@ -17,6 +17,8 @@ describe('AI summary ownership boundaries', () => {
       'ai-summary.guardrail.ts',
       'ai-summary-source.util.ts',
       'ai-summary-style.util.ts',
+      'ai-summary-draft.util.ts',
+      'ai-summary-compression.util.ts',
     ]) {
       expect(readFileSync(join(__dirname, path), 'utf8')).not.toMatch(
         /axios|@nestjs|\.\.\/ollama|fetch\(/,

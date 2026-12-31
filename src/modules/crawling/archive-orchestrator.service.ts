@@ -1,3 +1,7 @@
+import {
+  matchesCapturedReason,
+  withArchiveReason,
+} from './proposal-reason-capture';
 import { Injectable, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { type INsmBillItem } from 'pal-crawl';
 import { APP_CONSTANTS } from '../../config/app.config';
@@ -34,7 +38,7 @@ import { fetchHtmlPage } from '../../utils/http-fetch.utils';
 import { createCrawlerFetchHeaders } from '../../utils/browser-request-headers.util';
 import {
   canonicalizeProposalReason,
-  canonicalizeProposalReasonForComparison,
+  reasonWriteVersion,
 } from '../../utils/proposal-reason.utils';
 import { ArchiveOrchestratorScreenshotCoordinator } from './utils/archive-orchestrator-screenshot-coordinator';
 import {
@@ -328,69 +332,71 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
         }
 
         const billNo = nsmTargets[idx].num.toString();
-        try {
-          const full =
-            await this.crawlingCoreService.captureNsmDetailFull(billNo);
-          const html = full.html?.trim() ? full.html : '';
+        await withArchiveReason(nsmTargets[idx].num, async () => {
+          try {
+            const full =
+              await this.crawlingCoreService.captureNsmDetailFull(billNo);
+            const html = full.html?.trim() ? full.html : '';
 
-          if (!html) {
-            result.failed += 1;
-            continue;
-          }
+            if (!html) {
+              result.failed += 1;
+              return;
+            }
 
-          const screenshot = full.screenshot?.length
-            ? full.screenshot
-            : undefined;
+            const screenshot = full.screenshot?.length
+              ? full.screenshot
+              : undefined;
 
-          await this.noticeArchiveService.updateNsmHtmlAndDetail(
-            nsmTargets[idx].num,
-            {
-              html,
-              sha256: computeSha256(html),
-              proposalReason:
-                canonicalizeProposalReason(full.detail?.proposalReason) ?? '',
-              proposalSession: full.detail?.session?.trim() || null,
-              billNumber: full.detail?.billNo?.trim() || null,
-              proposer: full.detail?.proposer?.trim() || null,
-              proposalDate: full.detail?.proposalDate?.trim() || null,
-              httpMetadata: {
-                // The page the capture really opened (likms with
-                // `CRAWLING_NSM_SOURCE=likms`), so a stored row names the
-                // portal its snapshot and screenshot came from.
-                requestUrl: full.requestUrl,
-                responseUrl: full.responseUrl,
-                fetchedAt: new Date().toISOString(),
-                statusCode: full.statusCode,
-              },
-              screenshotBlob: screenshot,
-              screenshotFormat: screenshot ? 'jpeg' : undefined,
-            },
-          );
-
-          if (!screenshot) {
-            await this.noticeArchiveService.recordScreenshotCaptureFailure(
+            await this.noticeArchiveService.updateNsmHtmlAndDetail(
               nsmTargets[idx].num,
-              formatScreenshotCaptureError(
-                ScreenshotFailureReason.SCREENSHOT_FAILED,
-              ),
+              {
+                html,
+                sha256: computeSha256(html),
+                proposalReason:
+                  canonicalizeProposalReason(full.detail?.proposalReason) ?? '',
+                proposalSession: full.detail?.session?.trim() || null,
+                billNumber: full.detail?.billNo?.trim() || null,
+                proposer: full.detail?.proposer?.trim() || null,
+                proposalDate: full.detail?.proposalDate?.trim() || null,
+                httpMetadata: {
+                  // The page the capture really opened (likms with
+                  // `CRAWLING_NSM_SOURCE=likms`), so a stored row names the
+                  // portal its snapshot and screenshot came from.
+                  requestUrl: full.requestUrl,
+                  responseUrl: full.responseUrl,
+                  fetchedAt: new Date().toISOString(),
+                  statusCode: full.statusCode,
+                },
+                screenshotBlob: screenshot,
+                screenshotFormat: screenshot ? 'jpeg' : undefined,
+              },
+            );
+
+            if (!screenshot) {
+              await this.noticeArchiveService.recordScreenshotCaptureFailure(
+                nsmTargets[idx].num,
+                formatScreenshotCaptureError(
+                  ScreenshotFailureReason.SCREENSHOT_FAILED,
+                ),
+              );
+            }
+
+            result.nsmFilled += 1;
+          } catch (error) {
+            // A deleted source page can never be re-captured; the lifecycle
+            // pipeline owns that transition, so it is not a backfill failure.
+            if (error instanceof NsmBillDeletedError) {
+              return;
+            }
+
+            result.failed += 1;
+            this.logger.warn(
+              `Snapshot artifact backfill failed for NSM bill ${billNo}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
             );
           }
-
-          result.nsmFilled += 1;
-        } catch (error) {
-          // A deleted source page can never be re-captured; the lifecycle
-          // pipeline owns that transition, so it is not a backfill failure.
-          if (error instanceof NsmBillDeletedError) {
-            continue;
-          }
-
-          result.failed += 1;
-          this.logger.warn(
-            `Snapshot artifact backfill failed for NSM bill ${billNo}: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        }
+        });
       }
 
       logAndBridge({
@@ -482,148 +488,150 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
         const chunk = notices.slice(i, i + concurrency);
 
         const chunkResults = await Promise.all(
-          chunk.map(async (notice) => {
-            // Outer guard: any unexpected throw must not reject the whole Promise.all chunk
-            try {
-              let proposalReason = '';
-              let sourceTitle: string | null = notice.subject;
-              let contentBillNumber: string | null = null;
-              let contentProposer: string | null = null;
-              let contentProposalDate: string | null = null;
-              let contentCommittee: string | null = null;
-              let contentReferralDate: string | null = null;
-              let contentNoticePeriod: string | null = null;
-              let contentProposalSession: string | null = null;
-              let sourceHtml: string | null = null;
-              let sourceHtmlSha256: string | null = null;
-              let httpMetadata: ArchiveHttpMetadata | null = null;
-              let capturedScreenshot: Buffer | null = null;
-              let screenshotCaptureError: unknown = null;
-              const archivedAt = new Date();
+          chunk.map((notice) =>
+            withArchiveReason(notice.num, async () => {
+              // Outer guard: any unexpected throw must not reject the whole Promise.all chunk
+              try {
+                let proposalReason = '';
+                let sourceTitle: string | null = notice.subject;
+                let contentBillNumber: string | null = null;
+                let contentProposer: string | null = null;
+                let contentProposalDate: string | null = null;
+                let contentCommittee: string | null = null;
+                let contentReferralDate: string | null = null;
+                let contentNoticePeriod: string | null = null;
+                let contentProposalSession: string | null = null;
+                let sourceHtml: string | null = null;
+                let sourceHtmlSha256: string | null = null;
+                let httpMetadata: ArchiveHttpMetadata | null = null;
+                let capturedScreenshot: Buffer | null = null;
+                let screenshotCaptureError: unknown = null;
+                const archivedAt = new Date();
 
-              if (notice.contentId) {
+                if (notice.contentId) {
+                  try {
+                    const content = await this.crawlingCoreService.getContent(
+                      notice.contentId,
+                    );
+                    proposalReason =
+                      canonicalizeProposalReason(content?.proposalReason) ?? '';
+                    sourceTitle = content?.title?.trim() || notice.subject;
+                    contentBillNumber = content?.billNumber?.trim() || null;
+                    contentProposer = content?.proposer?.trim() || null;
+                    contentProposalDate = content?.proposalDate?.trim() || null;
+                    contentCommittee = content?.committee?.trim() || null;
+                    contentReferralDate = content?.referralDate?.trim() || null;
+                    contentNoticePeriod = content?.noticePeriod?.trim() || null;
+                    contentProposalSession =
+                      content?.proposalSession?.trim() || null;
+                  } catch (error) {
+                    const message =
+                      error instanceof Error ? error.message : String(error);
+                    logAndBridge({
+                      method: 'warn',
+                      message: `Failed to fetch original content for archive notice ${notice.num}: ${message}`,
+                      logger: this.logger,
+                      context: ArchiveOrchestratorService.name,
+                      discordBridge: this.discordBridge,
+                      bridgeLevel: BridgeLogLevel.VERBOSE,
+                      bridgeMessage: `Content fetch failed for notice **${notice.num}**: ${message}`,
+                      metadata: {
+                        noticeNum: notice.num,
+                        contentId: notice.contentId,
+                      },
+                    });
+                  }
+                }
+
                 try {
-                  const content = await this.crawlingCoreService.getContent(
-                    notice.contentId,
+                  const sourceCapture = await this.captureNoticePageSource(
+                    notice.link,
                   );
-                  proposalReason =
-                    canonicalizeProposalReason(content?.proposalReason) ?? '';
-                  sourceTitle = content?.title?.trim() || notice.subject;
-                  contentBillNumber = content?.billNumber?.trim() || null;
-                  contentProposer = content?.proposer?.trim() || null;
-                  contentProposalDate = content?.proposalDate?.trim() || null;
-                  contentCommittee = content?.committee?.trim() || null;
-                  contentReferralDate = content?.referralDate?.trim() || null;
-                  contentNoticePeriod = content?.noticePeriod?.trim() || null;
-                  contentProposalSession =
-                    content?.proposalSession?.trim() || null;
+                  sourceHtml = sourceCapture.html;
+                  sourceHtmlSha256 = sourceCapture.sha256;
+                  httpMetadata = sourceCapture.httpMetadata;
                 } catch (error) {
                   const message =
                     error instanceof Error ? error.message : String(error);
                   logAndBridge({
                     method: 'warn',
-                    message: `Failed to fetch original content for archive notice ${notice.num}: ${message}`,
+                    message: `Failed to capture source HTML for archive notice ${notice.num}: ${message}`,
                     logger: this.logger,
                     context: ArchiveOrchestratorService.name,
                     discordBridge: this.discordBridge,
                     bridgeLevel: BridgeLogLevel.VERBOSE,
-                    bridgeMessage: `Content fetch failed for notice **${notice.num}**: ${message}`,
-                    metadata: {
-                      noticeNum: notice.num,
-                      contentId: notice.contentId,
-                    },
+                    bridgeMessage: `HTML capture failed for notice **${notice.num}**: ${message}`,
+                    metadata: { noticeNum: notice.num, link: notice.link },
                   });
                 }
-              }
 
-              try {
-                const sourceCapture = await this.captureNoticePageSource(
-                  notice.link,
-                );
-                sourceHtml = sourceCapture.html;
-                sourceHtmlSha256 = sourceCapture.sha256;
-                httpMetadata = sourceCapture.httpMetadata;
-              } catch (error) {
-                const message =
-                  error instanceof Error ? error.message : String(error);
-                logAndBridge({
-                  method: 'warn',
-                  message: `Failed to capture source HTML for archive notice ${notice.num}: ${message}`,
-                  logger: this.logger,
-                  context: ArchiveOrchestratorService.name,
-                  discordBridge: this.discordBridge,
-                  bridgeLevel: BridgeLogLevel.VERBOSE,
-                  bridgeMessage: `HTML capture failed for notice **${notice.num}**: ${message}`,
-                  metadata: { noticeNum: notice.num, link: notice.link },
-                });
-              }
+                // PAL HTML is plain HTTP, so capture the image in the same pass
+                // rather than deferring it to the screenshot backfill.
+                if (shouldCaptureScreenshotInline && notice.contentId) {
+                  try {
+                    capturedScreenshot =
+                      await this.crawlingCoreService.captureContentScreenshot(
+                        notice.contentId,
+                        false,
+                      );
+                  } catch (error) {
+                    screenshotCaptureError = error;
+                  }
+                }
 
-              // PAL HTML is plain HTTP, so capture the image in the same pass
-              // rather than deferring it to the screenshot backfill.
-              if (shouldCaptureScreenshotInline && notice.contentId) {
                 try {
-                  capturedScreenshot =
-                    await this.crawlingCoreService.captureContentScreenshot(
-                      notice.contentId,
-                      false,
+                  await this.noticeArchiveService.upsertNoticeArchive(notice, {
+                    proposalReason,
+                    title: sourceTitle,
+                    billNumber: contentBillNumber,
+                    proposer: contentProposer,
+                    proposalDate: contentProposalDate,
+                    committee: contentCommittee,
+                    referralDate: contentReferralDate,
+                    noticePeriod: contentNoticePeriod,
+                    proposalSession: contentProposalSession,
+                    sourceHtml,
+                    htmlSha256: sourceHtmlSha256,
+                    archivedAt,
+                    httpMetadata,
+                    screenshotBlob: capturedScreenshot,
+                    screenshotFormat: capturedScreenshot ? 'jpeg' : null,
+                  });
+
+                  if (
+                    shouldCaptureScreenshotInline &&
+                    notice.contentId &&
+                    !capturedScreenshot
+                  ) {
+                    await this.recordInlineScreenshotFailure(
+                      notice.num,
+                      screenshotCaptureError,
+                      ScreenshotFailureReason.SIZE_LIMIT,
                     );
+                  }
+
+                  return notice;
                 } catch (error) {
-                  screenshotCaptureError = error;
-                }
-              }
-
-              try {
-                await this.noticeArchiveService.upsertNoticeArchive(notice, {
-                  proposalReason,
-                  title: sourceTitle,
-                  billNumber: contentBillNumber,
-                  proposer: contentProposer,
-                  proposalDate: contentProposalDate,
-                  committee: contentCommittee,
-                  referralDate: contentReferralDate,
-                  noticePeriod: contentNoticePeriod,
-                  proposalSession: contentProposalSession,
-                  sourceHtml,
-                  htmlSha256: sourceHtmlSha256,
-                  archivedAt,
-                  httpMetadata,
-                  screenshotBlob: capturedScreenshot,
-                  screenshotFormat: capturedScreenshot ? 'jpeg' : null,
-                });
-
-                if (
-                  shouldCaptureScreenshotInline &&
-                  notice.contentId &&
-                  !capturedScreenshot
-                ) {
-                  await this.recordInlineScreenshotFailure(
-                    notice.num,
-                    screenshotCaptureError,
-                    ScreenshotFailureReason.SIZE_LIMIT,
+                  const message =
+                    error instanceof Error ? error.message : String(error);
+                  this.logger.error(
+                    `Failed to archive notice ${notice.num}: ${message}`,
+                    error,
                   );
+                  return null;
                 }
-
-                return notice;
               } catch (error) {
+                // Catch-all for unexpected throws outside the inner try/catch blocks
                 const message =
                   error instanceof Error ? error.message : String(error);
                 this.logger.error(
-                  `Failed to archive notice ${notice.num}: ${message}`,
+                  `Unexpected error while archiving notice ${notice.num}: ${message}`,
                   error,
                 );
                 return null;
               }
-            } catch (error) {
-              // Catch-all for unexpected throws outside the inner try/catch blocks
-              const message =
-                error instanceof Error ? error.message : String(error);
-              this.logger.error(
-                `Unexpected error while archiving notice ${notice.num}: ${message}`,
-                error,
-              );
-              return null;
-            }
-          }),
+            }),
+          ),
         );
 
         const saved = chunkResults.filter((r): r is CachedNotice => r !== null);
@@ -741,7 +749,7 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
 
         this.markNsmDetailCrawlCurrent(idx + 1, notice.num, item.billNo);
 
-        const result = await (async (): Promise<CachedNotice | null> => {
+        const collect = async (): Promise<CachedNotice | null> => {
           try {
             const archivedAt = new Date();
 
@@ -957,7 +965,8 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
             );
             return null;
           }
-        })();
+        };
+        const result = await withArchiveReason(notice.num, collect);
 
         this.finishNsmDetailCrawlItem(result !== null);
 
@@ -1023,6 +1032,16 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
    *   the fetch fails or the source still has no reason text.
    */
   async fetchAndUpdateProposalReason(
+    num: number,
+    billNo: string,
+    contentId?: string | null,
+  ): Promise<string | null> {
+    return withArchiveReason(num, () =>
+      this.recoverReason(num, billNo, contentId),
+    );
+  }
+
+  private async recoverReason(
     num: number,
     billNo: string,
     contentId?: string | null,
@@ -1119,8 +1138,12 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
         await this.noticeArchiveService.getLatestProposalReasonForNotice(num);
       if (
         !latestReason ||
-        canonicalizeProposalReasonForComparison(latestReason) !==
-          canonicalizeProposalReasonForComparison(proposalReason)
+        !matchesCapturedReason(
+          num,
+          latestReason,
+          proposalReason,
+          reasonWriteVersion(),
+        )
       ) {
         this.logger.warn(
           `proposalReason backfill verification failed for bill ${normalizedBillNo} (notice=${num})`,
@@ -1292,8 +1315,12 @@ export class ArchiveOrchestratorService implements OnApplicationShutdown {
         await this.noticeArchiveService.getLatestProposalReasonForNotice(num);
       if (
         !latestReason ||
-        canonicalizeProposalReasonForComparison(latestReason) !==
-          canonicalizeProposalReasonForComparison(proposalReason)
+        !matchesCapturedReason(
+          num,
+          latestReason,
+          proposalReason,
+          reasonWriteVersion(),
+        )
       ) {
         this.logger.warn(
           `proposalReason backfill verification failed for contentId ${contentId} (notice=${num})`,

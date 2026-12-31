@@ -791,6 +791,49 @@ describe('CrawlingCoreService', () => {
       );
     }
 
+    it.each([
+      ['all', 0],
+      ['pending', 0],
+      ['all', 1],
+      ['pending', 1],
+    ] as const)(
+      'propagates LIKMS 307 on %s after %i pages without changing portals',
+      async (mode, count) => {
+        mockNsmLmSts.initBrowser.mockRejectedValueOnce(
+          new Error('Unexpected cross-portal fallback'),
+        );
+        process.env.CRAWLING_NSM_SOURCE = 'likms';
+        const cause = new Error('Invalid response: 307 Temporary Redirect');
+        const pending = mode === 'pending';
+        const method = pending ? 'getAllPendingPages' : 'getAllPages';
+        mockLikmsAdapter[method].mockReturnValue(
+          (async function* () {
+            if (count) yield { items: [], currentPage: 1, totalPages: 2 };
+            throw cause;
+          })(),
+        );
+        const stream = pending
+          ? service.getAllNsmPendingPages()
+          : service.getAllNsmPages();
+        if (count) {
+          await expect(stream.next()).resolves.toMatchObject({
+            done: false,
+            value: { currentPage: 1 },
+          });
+          // A running scan must keep the source that supplied its first page.
+          process.env.CRAWLING_NSM_SOURCE = 'nsm';
+        }
+        await expect(stream.next()).rejects.toMatchObject({
+          cause,
+          crawlPhase: pending ? 'nsm-pending-list' : 'nsm-list',
+          crawlPageIndex: count || undefined,
+        });
+        expect(mockLikmsAdapter[method]).toHaveBeenCalledTimes(1);
+        expect(NsmLmSts).not.toHaveBeenCalled();
+        expect(mockPage.goto).not.toHaveBeenCalled();
+      },
+    );
+
     it.each(['all', 'pending'] as const)(
       'resumes %s after delivered pages and preserves the whole-scan limit',
       async (mode) => {

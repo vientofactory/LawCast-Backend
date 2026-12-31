@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { type ChangeDetailType } from './notice-change-detail.entity';
 import {
   canonicalizeProposalReason,
-  canonicalizeProposalReasonForComparison,
+  sameProposalReason,
 } from '../../utils/proposal-reason.utils';
 import { type NoticeChangeSource } from './notice-change-source.enum';
 
@@ -239,8 +239,13 @@ function canonicalize(value: unknown): unknown {
   return output;
 }
 
-export function canonicalStringify(value: unknown): string {
-  return JSON.stringify(canonicalize(normalizeValue(value)));
+export function canonicalStringify(
+  value: unknown,
+  version = CURRENT_CANON_VERSION,
+): string {
+  return JSON.stringify(
+    canonicalize(version === 3 ? value : normalizeValue(value)),
+  );
 }
 
 export function sha256Hex(input: string): string {
@@ -299,16 +304,40 @@ export function computeDiff(
     const beforeRaw = before ? getPathValue(before, fieldPath) : null;
     const afterRaw = getPathValue(after, fieldPath);
 
-    const beforeValue = toComparableString(beforeRaw, fieldPath);
-    const afterValue = toComparableString(afterRaw, fieldPath);
+    const exact = canonVersion === 3 && fieldPath === 'proposalReason';
+    const beforeValue =
+      exact && typeof beforeRaw === 'string'
+        ? beforeRaw
+        : toComparableString(beforeRaw, fieldPath);
+    const afterValue =
+      exact && typeof afterRaw === 'string'
+        ? afterRaw
+        : toComparableString(afterRaw, fieldPath);
+    if (exact) {
+      if (normalizedBefore && typeof beforeRaw === 'string')
+        normalizedBefore[fieldPath] = beforeRaw;
+      if (typeof afterRaw === 'string') normalizedAfter[fieldPath] = afterRaw;
+    }
 
     const valuesMatch =
       canonVersion >= 2 && fieldPath === 'proposalReason'
-        ? canonicalizeProposalReasonForComparison(beforeValue) ===
-          canonicalizeProposalReasonForComparison(afterValue)
+        ? sameProposalReason(beforeValue, afterValue, canonVersion)
         : beforeValue === afterValue;
 
     if (valuesMatch) {
+      // Audit reconstructs the after-state from emitted details. An ignored
+      // layout must not leak into the hash when another field changes.
+      if (
+        canonVersion === 3 &&
+        fieldPath === 'proposalReason' &&
+        normalizedBefore
+      ) {
+        if (Object.hasOwn(normalizedBefore, fieldPath)) {
+          normalizedAfter[fieldPath] = normalizedBefore[fieldPath];
+        } else {
+          delete normalizedAfter[fieldPath];
+        }
+      }
       continue;
     }
 

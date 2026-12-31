@@ -1179,8 +1179,8 @@ export class ChangeTrackingService implements OnModuleDestroy {
         [noticeNum, fieldPath],
       );
 
-    const value = rows[0]?.afterValue?.trim();
-    return value ? value : null;
+    const raw = rows[0]?.afterValue;
+    return latestText(fieldPath, raw);
   }
 
   async getLatestFieldValues(
@@ -1204,8 +1204,8 @@ export class ChangeTrackingService implements OnModuleDestroy {
         [fieldPath],
       );
       for (const [noticeNum, fields] of fieldsByNotice) {
-        const value = fields.get(fieldPath)?.trim();
-        result.set(noticeNum, value ? value : null);
+        const raw = fields.get(fieldPath);
+        result.set(noticeNum, latestText(fieldPath, raw));
       }
 
       return result;
@@ -1629,4 +1629,13 @@ export class ChangeTrackingService implements OnModuleDestroy {
       return null;
     }
   }
+}
+
+function latestText(
+  fieldPath: string,
+  raw: string | null | undefined,
+): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  return fieldPath === 'proposalReason' ? raw : trimmed;
 }

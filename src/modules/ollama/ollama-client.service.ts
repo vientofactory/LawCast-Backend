@@ -50,7 +50,7 @@ export class OllamaClientService {
   );
   private readonly client: AxiosInstance | null;
   private readonly enabled: boolean;
-  private readonly model: string;
+  readonly model: string;
   private readonly healthCacheTtlMs = 30000;
 
   private healthStatus: OllamaHealthStatus = AIHealthStatus.Unknown;
@@ -81,7 +81,7 @@ export class OllamaClientService {
         ? AIHealthStatus.Misconfigured
         : AIHealthStatus.Disabled;
       this.logger.log(
-        'Ollama is disabled or misconfigured. Set OLLAMA_ENABLED=true with OLLAMA_API_URL and OLLAMA_MODEL to enable it.',
+        'Ollama is disabled or misconfigured. Set OLLAMA_ENABLED=true with OLLAMA_API_URL to enable it.',
       );
       return;
     }

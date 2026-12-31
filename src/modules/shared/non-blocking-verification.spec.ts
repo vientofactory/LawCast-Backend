@@ -41,7 +41,9 @@ describe('Non-blocking Architecture Verification', () => {
 
     const mockAiSummaryService = {
       isEnabled: jest.fn().mockReturnValue(true),
-      summarizeProposal: jest.fn().mockResolvedValue(null),
+      summarizeWithOutcome: jest
+        .fn()
+        .mockResolvedValue({ status: 'unavailable', summary: null }),
     };
 
     const mockNoticeArchiveService = {

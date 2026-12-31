@@ -126,7 +126,7 @@ npx web-push generate-vapid-keys
 
 ### AI 요약과 의미 검색
 
-Ollama 요약은 `OLLAMA_ENABLED=true`, `OLLAMA_API_URL`, `OLLAMA_MODEL`로 설정합니다. `OLLAMA_ENABLED`를 생략하면 URL과 모델이 모두 있을 때 켜집니다. `OLLAMA_TIMEOUT`은 생성 요청, `OLLAMA_HEALTH_TIMEOUT_MS`는 상태 확인 요청의 제한 시간이며 기본값은 각각 `10000`, `2000`밀리초입니다. CPU 처리량 조절은 `OLLAMA_CPU_MODE`와 `ARCHIVE_SYNC_*` 설정을 사용합니다.
+Ollama 요약은 `OLLAMA_ENABLED=true`, `OLLAMA_API_URL`, `OLLAMA_MODEL`로 설정합니다. 올라마 서버에서 `ollama pull exaone3.5:7.8b`로 기본 모델을 설치합니다. `OLLAMA_MODEL`을 생략하거나 비워 두면 `exaone3.5:7.8b`를 사용합니다. `OLLAMA_ENABLED`를 생략하면 URL만 설정해도 켜집니다. 비활성화하려면 `OLLAMA_ENABLED=false`를 지정합니다. `OLLAMA_TIMEOUT`은 생성 요청, `OLLAMA_HEALTH_TIMEOUT_MS`는 상태 확인 요청의 제한 시간이며 기본값은 각각 `10000`, `2000`밀리초입니다. CPU 처리량 조절은 `OLLAMA_CPU_MODE`와 `ARCHIVE_SYNC_*` 설정을 사용합니다.
 
 의미 검색은 `SEMANTIC_SEARCH_ENABLED`(기본 `true`)와 `SEMANTIC_SEARCH_API_URL`(기본 `http://127.0.0.1:8300`)로 연결합니다. [의미 검색 README](https://github.com/vientofactory/semantic-search/blob/main/README.md)에 인덱스 구축과 사이드카 실행 방법이 있습니다.
 

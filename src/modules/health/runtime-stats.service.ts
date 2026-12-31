@@ -202,6 +202,10 @@ export class RuntimeStatsService implements OnModuleInit, OnModuleDestroy {
                   success: ollamaMetrics.summary.success,
                   failed: ollamaMetrics.summary.failed,
                   skipped: ollamaMetrics.summary.skipped,
+                  inputBlocked: ollamaMetrics.summary.inputBlocked,
+                  outputRejected: ollamaMetrics.summary.outputRejected,
+                  transportFailed: ollamaMetrics.summary.transportFailed,
+                  retryDeferred: ollamaMetrics.summary.retryDeferred,
                   successRate: ollamaMetrics.summary.successRate,
                 },
                 health: {

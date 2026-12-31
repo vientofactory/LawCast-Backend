@@ -1,3 +1,5 @@
+import { createCache } from 'cache-manager';
+import { CacheService } from '../cache/cache.service';
 import { AiSummaryService } from './ai-summary.service';
 import {
   OllamaClientService,
@@ -12,9 +14,11 @@ describe('AiSummaryService bounded guarded execution', () => {
   const title = '조세특례제한법 일부개정법률안';
   const reason =
     '이에 국가전략기술 범위에 소형모듈원자로를 추가하여 세제 지원을 확대하려는 것임.';
-  const expected = reason.replace(/^이에\s*/, '');
+  const expected = '국가전략기술 범위에 소형모듈원자로를 추가한다.';
   beforeEach(() => {
-    generate.mockReset().mockResolvedValue('{"passageId":1}');
+    generate
+      .mockReset()
+      .mockResolvedValue(JSON.stringify({ passageId: 1, summary: expected }));
     isConfigured.mockReset().mockReturnValue(true);
     getMetrics.mockReset().mockResolvedValue({
       enabled: true,
@@ -22,12 +26,15 @@ describe('AiSummaryService bounded guarded execution', () => {
       model: 'fixture',
       health: { status: AIHealthStatus.Healthy },
     });
-    service = new AiSummaryService({
-      generate,
-      isConfigured,
-      isEnabled: () => true,
-      getMetrics,
-    } as unknown as OllamaClientService);
+    service = new AiSummaryService(
+      {
+        generate,
+        isConfigured,
+        isEnabled: () => true,
+        getMetrics,
+      } as unknown as OllamaClientService,
+      new CacheService(createCache()),
+    );
   });
 
   it('sends the approved prompt and schema while returning only source-owned text', async () => {
@@ -38,8 +45,11 @@ describe('AiSummaryService bounded guarded execution', () => {
         prompt: expect.stringContaining(title),
         format: {
           type: 'object',
-          properties: { passageId: { type: 'integer', enum: [1] } },
-          required: ['passageId'],
+          properties: {
+            passageId: { type: 'integer', enum: [1] },
+            summary: { type: 'string', maxLength: 160 },
+          },
+          required: ['passageId', 'summary'],
           additionalProperties: false,
         },
         options: { temperature: 0.2, num_predict: 220 },
@@ -90,12 +100,12 @@ describe('AiSummaryService bounded guarded execution', () => {
     },
   );
 
-  it('reselects once after an output rejection without double-counting the logical request', async () => {
+  it('rewrites once after an output rejection without double-counting the logical request', async () => {
     generate.mockResolvedValueOnce('{"passageId":99}');
     expect(await service.summarizeProposal(title, reason)).toBe(expected);
     expect(generate).toHaveBeenCalledTimes(2);
     expect((generate.mock.calls[1][0] as { prompt: string }).prompt).toContain(
-      '[재선택]',
+      '[재작성]',
     );
     expect((await service.getMetrics()).summary).toMatchObject({
       total: 1,
@@ -120,15 +130,27 @@ describe('AiSummaryService bounded guarded execution', () => {
   });
 
   it.each([
-    '이에 60세 이상인 납세자에게 세액공제를 적용하려는 것임.',
-    '이에 1.5%의 세율을 적용하려는 것임.',
-    '이에 시험 시행일부터 3년간 응시자격을 정지하되 인공지능 기기 사용 시 10년으로 정하려는 것임.',
-    '이에 보호를 받은 이력이 확인된 당사자에 한하여 법원이 직권으로 보호조치를 하려는 것임.',
+    [
+      '이에 60세 이상인 납세자에게 세액공제를 적용하려는 것임.',
+      '60세 이상인 납세자에게 세액공제를 적용한다.',
+    ],
+    ['이에 1.5%의 세율을 적용하려는 것임.', '1.5%의 세율을 적용한다.'],
+    [
+      '이에 시험 시행일부터 3년간 응시자격을 정지하되 인공지능 기기 사용 시 10년으로 정하려는 것임.',
+      '시험 시행일부터 3년간 응시자격을 정지하되 인공지능 기기 사용 시 10년으로 정한다.',
+    ],
+    [
+      '이에 보호를 받은 이력이 확인된 당사자에 한하여 법원이 직권으로 보호조치를 하려는 것임.',
+      '보호를 받은 이력이 확인된 당사자에 한하여 법원이 직권으로 보호조치를 한다.',
+    ],
   ])(
     'preserves complete source quantities and conditions: %s',
-    async (source) => {
+    async (source, expectedSummary) => {
+      generate.mockResolvedValueOnce(
+        JSON.stringify({ passageId: 1, summary: expectedSummary }),
+      );
       expect(await service.summarizeProposal(title, source)).toBe(
-        source.replace(/^이에\s*/, ''),
+        expectedSummary,
       );
     },
   );
@@ -162,4 +184,34 @@ describe('AiSummaryService bounded guarded execution', () => {
       summary: { total: 0, success: 0, failed: 0, skipped: 0, successRate: 0 },
     });
   });
+});
+
+it('uses evidence-constrained decoding only on retry and still validates the returned text', async () => {
+  const generate = jest
+    .fn()
+    .mockResolvedValueOnce('bad')
+    .mockResolvedValueOnce(
+      '{"passageId":1,"summary":"정부가 지원 대상을 확대한다."}',
+    );
+  const service = new AiSummaryService(
+    {
+      generate,
+      isConfigured: () => true,
+    } as unknown as OllamaClientService,
+    new CacheService(createCache()),
+  );
+  expect(
+    await service.summarizeProposal(
+      'title',
+      '이에 정부가 지원 대상을 확대하려는 것임.',
+    ),
+  ).toBe('정부가 지원 대상을 확대한다.');
+  expect(
+    generate.mock.calls[0][0].format.properties.summary.pattern,
+  ).toBeUndefined();
+  const pattern = new RegExp(
+    generate.mock.calls[1][0].format.properties.summary.pattern,
+  );
+  expect('정부가 지원 대상을 확대한다.').toMatch(pattern);
+  expect('정부가 지원 대상을 축소한다.').not.toMatch(pattern);
 });

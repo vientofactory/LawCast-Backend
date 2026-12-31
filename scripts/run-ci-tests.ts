@@ -5,6 +5,7 @@ import * as ts from 'typescript';
 
 export const integrationSuites = [
   'src/e2e/diffchain.e2e-spec.ts',
+  'src/e2e/summary-retry.e2e-spec.ts',
   'src/e2e/source-deletion-detection.e2e-spec.ts',
   'src/e2e/crawling-core-waitingroom-fallback.e2e-spec.ts',
   'src/e2e/web-push-provider-response-replay.e2e-spec.ts',

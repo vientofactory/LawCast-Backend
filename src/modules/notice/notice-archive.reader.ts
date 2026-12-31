@@ -2,7 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { In, type Repository, type SelectQueryBuilder } from 'typeorm';
 import { type CachedNotice } from '../../types/cache.types';
 import { type ConsultationKind } from '../../utils/consultation-kind';
-import { canonicalizeProposalReason } from '../../utils/proposal-reason.utils';
+import { nonemptyReason } from '../../utils/proposal-reason.utils';
 import { type ChangeTrackingService } from '../change-tracking/change-tracking.service';
 import { DEFAULT_TRACKED_FIELDS } from '../change-tracking/change-tracking-diff.utils';
 import { NoticeChangeSource } from '../change-tracking/notice-change-source.enum';
@@ -241,9 +241,7 @@ export class NoticeArchiveReader {
         else row.noticePeriod = period;
       }
       if (fields.has('proposalReason')) {
-        const proposalReason = canonicalizeProposalReason(
-          fields.get('proposalReason'),
-        );
+        const proposalReason = nonemptyReason(fields.get('proposalReason'));
         row.proposalReason =
           'noticeNum' in row ? (proposalReason ?? '') : proposalReason;
       }

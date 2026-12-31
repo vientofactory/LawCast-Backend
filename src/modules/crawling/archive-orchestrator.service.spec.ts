@@ -992,6 +992,32 @@ describe('ArchiveOrchestratorService', () => {
   });
 
   describe('fetchAndUpdateProposalReason', () => {
+    it.each(['2', '3'])(
+      'checks repair readback under canon %s',
+      async (version) => {
+        const env = jest.replaceProperty(process, 'env', {
+          ...process.env,
+          PROPOSAL_REASON_CANON_VERSION: version,
+        });
+        try {
+          (
+            crawlingCoreService.getProposalReasonViaLikms as jest.Mock
+          ).mockResolvedValue('A');
+          (
+            noticeArchiveService.getLatestProposalReasonForNotice as jest.Mock
+          ).mockResolvedValue('제안이유 및 주요내용\nA');
+          const result = await service.fetchAndUpdateProposalReason(
+            2219798,
+            '2219798',
+            'PRC_TEST_2219798',
+          );
+          expect(result).toBe(version === '3' ? 'A' : null);
+        } finally {
+          env.restore();
+        }
+      },
+    );
+
     it('recovers proposalReason from the Likms crawler when contentId is provided', async () => {
       (
         crawlingCoreService.getProposalReasonViaLikms as jest.Mock

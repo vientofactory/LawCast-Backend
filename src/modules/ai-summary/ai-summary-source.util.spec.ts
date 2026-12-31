@@ -55,9 +55,15 @@ describe('AI summary source selection guard', () => {
         text: '보호 이력이 확인된 당사자에 한하여 법원이 직권으로 보호조치를 하려는 것임',
       },
     ]);
-    expect(validateAiSummaryOutput('{"passageId":3}', prepared)).toEqual({
+    expect(
+      validateAiSummaryOutput(
+        '{"passageId":3,"summary":"보호 이력이 확인된 당사자에 한하여 법원이 직권으로 보호조치를 한다."}',
+        prepared,
+      ),
+    ).toEqual({
       status: 'accepted',
-      summary: candidates[0].text,
+      summary:
+        '보호 이력이 확인된 당사자에 한하여 법원이 직권으로 보호조치를 한다.',
       sourceId: 3,
     });
     expect(prepared.schema).toMatchObject({
