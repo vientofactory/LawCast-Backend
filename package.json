@@ -116,7 +116,7 @@
     "@puppeteer/browsers": "3.3.3",
     "minimatch": "^11.0.10",
     "deepmerge": "$deepmerge",
-    "satori": "0.33.5",
+    "satori": "0.67.3",
     "harfbuzzjs": "0.10.0",
     "@resvg/resvg-wasm": "2.6.2",
     "fflate@<0.7.5": "^0.7.5",
